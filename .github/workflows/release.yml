@@ -23,8 +23,8 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
           cache: pip
@@ -40,19 +40,19 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
       - name: Read version
         id: ver
         run: |
-          $v = python -c "import re;print(re.search(r'PROJECT_VERSION = \"([0-9.]+)\"', open('app/config.py', encoding='utf-8').read()).group(1))"
+          $v = (python packaging/version.py).Trim()
           "version=$v" >> $env:GITHUB_OUTPUT
           if (git tag -l "v$v") { "exists=true" >> $env:GITHUB_OUTPUT; Write-Host "v$v is already released - nothing to publish." }
           else { "exists=false" >> $env:GITHUB_OUTPUT; Write-Host "Releasing v$v" }
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         if: steps.ver.outputs.exists == 'false'
         with:
           python-version: "3.13"
