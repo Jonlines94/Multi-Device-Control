@@ -1,0 +1,15 @@
+# Exact pins: results must be reproducible across machines.
+# Developed and tested against pyatv 0.18.0 (requirements-lock.txt holds the full dependency set).
+pyatv==0.18.0
+fastapi==0.142.2
+uvicorn==0.54.0
+pydantic==2.13.5
+aiohttp==3.14.3   # AirPlay /info identification (already a pyatv dependency; pinned because we import it)
+androidtvremote2==0.3.2   # Google TV / Android TV Remote v2 (Apache-2.0) - used behind our own provider layer
+aiofiles==25.1.0   # androidtvremote2 dependency (pinned for reproducibility)
+httpx==0.28.1   # network video screen sources (HTTP snapshot / MJPEG); RUNTIME dependency, used by app/services/network_video.py
+# Imported directly by our own code (also arrive through pyatv / androidtvremote2; declared so they cannot silently disappear):
+cryptography==50.0.2
+zeroconf==0.151.5
+protobuf==7.36.2
+ifaddr==0.2.0

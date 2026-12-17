@@ -1,0 +1,7 @@
+{
+  "name": "atvfc-reference-remote-test",
+  "private": true,
+  "type": "module",
+  "description": "DEVELOPMENT ONLY. Runs an independent Remote v2 implementation (@kud/androidtv-remote, MIT) against the same TV for the Google TV Text Lab. Never part of the customer install.",
+  "dependencies": { "@kud/androidtv-remote": "0.1.2" }
+}

@@ -1,0 +1,118 @@
+# Build + release pipeline.
+#
+# Every push to main runs the tests. When app/config.py PROJECT_VERSION is a version that has no tag yet,
+# the Windows EXE and installer are built, smoke-tested and published as GitHub Release v<version>.
+# Installed apps see that release within 6 hours (or at once with About -> Check for updates) and update in place.
+#
+# To ship a change:  bump PROJECT_VERSION in app/config.py, add a CHANGELOG.md section, push to main.
+name: Build and release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - name: Install
+        run: pip install -r requirements-dev.txt -c requirements-lock.txt
+      - name: Tests
+        run: python -m pytest -q
+
+  release:
+    needs: test
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Read version
+        id: ver
+        run: |
+          $v = python -c "import re;print(re.search(r'PROJECT_VERSION = \"([0-9.]+)\"', open('app/config.py', encoding='utf-8').read()).group(1))"
+          "version=$v" >> $env:GITHUB_OUTPUT
+          if (git tag -l "v$v") { "exists=true" >> $env:GITHUB_OUTPUT; Write-Host "v$v is already released - nothing to publish." }
+          else { "exists=false" >> $env:GITHUB_OUTPUT; Write-Host "Releasing v$v" }
+
+      - uses: actions/setup-python@v5
+        if: steps.ver.outputs.exists == 'false'
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Install (runtime dependencies only + PyInstaller)
+        if: steps.ver.outputs.exists == 'false'
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -c requirements-lock.txt
+          pip install "pyinstaller>=6.10"
+
+      - name: Build EXE
+        if: steps.ver.outputs.exists == 'false'
+        run: pyinstaller --noconfirm --clean packaging/fleet_controller.spec
+
+      - name: Smoke test - the built EXE must start and answer /api/health
+        if: steps.ver.outputs.exists == 'false'
+        env:
+          ATVFC_UPDATES: "0"
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          $p = Start-Process "dist\StreamingDeviceFleetController\StreamingDeviceFleetController.exe" -ArgumentList "--no-browser" -PassThru
+          $ok = $false
+          for ($i = 0; $i -lt 90; $i++) {
+            try { $r = Invoke-RestMethod "http://127.0.0.1:8765/api/health" -TimeoutSec 2; if ($r.version -eq $env:VERSION) { $ok = $true; break } } catch {}
+            Start-Sleep -Seconds 1
+          }
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          if (-not $ok) {
+            Get-ChildItem "$env:LOCALAPPDATA\AppleTVFleetController\logs" -ErrorAction SilentlyContinue | ForEach-Object { Get-Content $_.FullName -Tail 80 }
+            throw "The built EXE did not start."
+          }
+          Write-Host "EXE started and reported version $env:VERSION"
+
+      - name: Build installer
+        if: steps.ver.outputs.exists == 'false'
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          & $iscc "/DMyAppVersion=${{ steps.ver.outputs.version }}" packaging\installer.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
+
+      - name: Checksum and release notes
+        if: steps.ver.outputs.exists == 'false'
+        run: |
+          $v = "${{ steps.ver.outputs.version }}"
+          $exe = "dist\StreamingDeviceFleetController-Setup-$v.exe"
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  StreamingDeviceFleetController-Setup-$v.exe" | Out-File -Encoding ascii "$exe.sha256"
+          $env:PYTHONIOENCODING = "utf-8"
+          python packaging/release_notes.py $v | Out-File -Encoding utf8 dist\notes.md
+
+      - name: Publish GitHub Release
+        if: steps.ver.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = "${{ steps.ver.outputs.version }}"
+          gh release create "v$v" `
+            "dist\StreamingDeviceFleetController-Setup-$v.exe" `
+            "dist\StreamingDeviceFleetController-Setup-$v.exe.sha256" `
+            --title "Streaming Device Fleet Controller $v" --notes-file dist\notes.md --target "${{ github.sha }}"

@@ -1,0 +1,93 @@
+# Changelog
+
+## 0.14.0 - Windows installer and in-app updates
+* NEW **Windows EXE and installer** (`StreamingDeviceFleetController-Setup-<version>.exe`): per-user install, no administrator prompt,
+  no Python or `setup.bat`. Start-menu shortcuts (normal and demo mode), optional desktop shortcut. Built by
+  `.github/workflows/release.yml` (PyInstaller one-folder build + Inno Setup), and the built EXE is started and must answer
+  `/api/health` before anything is published.
+* NEW **in-app updates** from GitHub Releases of `Jonlines94/Multi-Device-Control` (`app/services/updater.py`): checked shortly after
+  start-up and then every 6 hours, or at once from About -> Check for updates. "Update available" appears in the sidebar;
+  Install and restart downloads the installer, **verifies its SHA-256** (missing or wrong checksum = refused, nothing is run), installs
+  silently and starts the new version. The open browser tab reloads by itself. Drafts and pre-releases are never offered.
+* Devices, pairings, accounts, settings and logs stay in `%LOCALAPPDATA%\AppleTVFleetController` and are never touched by an
+  install, update or uninstall.
+* Offline is normal: a failed check is shown quietly and retried later. `ATVFC_UPDATES=0` switches checks off.
+* A source install can check for updates but is told to use `git pull`; only the installed EXE installs updates.
+* Releasing: bump `PROJECT_VERSION` in `app/config.py`, add a section here, push to `main`. See `PACKAGING.md`.
+* Tests: `tests/test_updater0140.py`.
+
+## 0.13.0 - Application accounts, readiness and central provisioning
+* NEW provider-independent **application accounts** (named, e.g. "Guest Netflix"; an e-mail address is refused as a name),
+  **assignment** to devices, groups and locations with inheritance (device > group > nearest location, conflicts flagged), schema v10
+  (additive; the 0.9.0 account table is untouched and imported). `docs/APPLICATION_ACCOUNTS.md`.
+* NEW **readiness** per device and application (UNKNOWN ... READY_EXPECTED, READY_VERIFIED, ERROR, UNSUPPORTED), computed from
+  configuration, observed facts and live operations. EXPECTED is never VERIFIED; launching is never readiness. NOT_INSTALLED is never
+  "sign-in required". `docs/APPLICATION_READINESS.md`.
+* NEW Applications page (overview, readiness matrix with legend and filters, accounts and assignments), device drawer
+  "Streaming accounts" (Sign in / Verify / Resolve; "Pair device to continue" through the shared pairing dialog), central sign-in and
+  **Provision missing** (only devices that need it, controlled concurrency, per-device state machines).
+* NEW typed-credential path through the shared keyboard service, **closed by default** behind five gates (account, readable credentials,
+  TEXT_CREDENTIALS, secure storage, switch ON) plus hardware-confirmed text entry for that platform. Logs say `PASSWORD SENT - n CHARACTERS`.
+* NEW secure-storage self-test, e-mail masking in redaction, `applications.json` in the support bundle, restore reconciliation
+  (`accounts_requiring_reentry`), `docs/SECRET_STORAGE.md`.
+* NEW installed detection for Apple TV (Check installed), application diagnostics checklist and Run safe test, notifications
+  (one summary, expiry per device), commissioning step "Application readiness" (optional).
+* Generic assisted provisioner for Plex, YouTube, Prime Video, Disney+ and Hulu (ids unverified). Netflix logic remains in `NetflixProvisioner`.
+* **Not hardware tested.** No Apple TV or Google TV was available. Google TV text entry remains the P0 blocker; typed sign-in on Google TV cannot be enabled until it is proven.
+
+## 0.12.2 - Screen Capture Lab: first hardware report follow-up
+* Lab result from the yacht PC (first physical run, Guest Cabin 1): FFmpeg found; every Apple native method stopped at
+  "pymobiledevice3 not installed" (it is a separate, optional GPLv3 install); multicast Bonjour saw nothing from the device
+  (the Apple TV is almost certainly on another VLAN). No frame was obtained, so no Apple result yet.
+* NEW Lab method **direct (unicast) mDNS query** (`app/services/mdns_probe.py`): asks the Apple TV itself, across subnets,
+  for every Bonjour service type it advertises (`_remotepairing`, `_apple-mobdev2`, `_remoted`...), with ports and TXT KEY
+  names only. This answers question 3 of the Apple investigation for the real device and tells us whether the tunnel route
+  has anything to connect to.
+* Multicast Bonjour method is faster (about 5 s instead of 18 s) and says whether it saw any Apple service at all.
+* The "pymobiledevice3 missing" message now carries the exact install command for a source install.
+* Tests: `tests/test_mdns_probe0122.py` (local UDP responder).
+
+## 0.12.1 - Startup regression fix (missing httpx)
+* FIXED: the 0.12.0 build did not start (`ModuleNotFoundError: No module named 'httpx'`). `app/services/network_video.py`
+  imports httpx, but httpx was declared only in `requirements-dev.txt`, so `setup.bat` (which installs `requirements.txt`)
+  never installed it. It is now a pinned runtime dependency (`httpx==0.28.1`; `httpcore`, `certifi`, `idna` pinned in
+  `requirements-lock.txt`). Audit of every third-party import in `app/` also found four directly imported packages that only
+  arrived transitively; they are now declared too: `cryptography`, `zeroconf`, `protobuf`, `ifaddr`.
+* NEW guards: `tests/test_dependencies0121.py` (every third-party import in `app/` must be in `requirements.txt` and the lock,
+  every production module must import) and `tools/check_runtime_deps.py` (release gate: clean virtual environment with ONLY the
+  declared requirements, imports every module). The launcher now imports the whole application before starting and names a
+  missing package instead of a stack trace.
+* Startup dialog / window title now say STREAMING DEVICE FLEET CONTROLLER (was APPLE TV FLEET CONTROLLER).
+* Rule from now on: a new Python dependency is added to `requirements.txt` (and the lock) in the SAME change.
+* No data, pairing, wall or settings changes. No installer / PyInstaller build exists in this project yet (see PACKAGING.md),
+  so a packaged-EXE start test could not be run.
+
+## 0.12.0 - Screen acquisition
+* NEW: generic **NetworkVideoScreenSource** (HTTP snapshot, MJPEG, RTSP, HLS, SRT) feeding real frames into the existing
+  Screen Wall tiles and expanded view. Per-device **Screen source** setting (AUTO / APPLE NATIVE / GOOGLE NATIVE /
+  NETWORK VIDEO / EXTERNAL AV / NONE), DB schema v9 (`device_screen_sources`), credentials in the vault.
+* NEW: **Screen Capture Lab** (`#/screenlab`): per-device capture methods with rank A-E, connection, pairing,
+  permission, first frame, resolution, fps, latency, a displayed frame and an engineer CONFIRM step; JSON report export.
+* NEW: Apple native capture prototype (RemotePairing tunnel + CoreDevice/DVT screenshot via an optional separate
+  `pymobiledevice3` install). **UNVERIFIED on hardware.** Google TV native capture: none available.
+* Tile quality is now 320 px / 5 fps. Research rewritten as an engineering investigation. See `docs/SCREEN_CAPTURE_RESEARCH.md`
+  and `docs/SCREEN_SOURCES.md`.
+* No Apple TV or Google TV hardware result exists for this release. Google TV text entry is still a release blocker.
+
+## 0.11.0 - Screen Wall
+* NEW: **Screen Wall**, a 5x5 multiviewer (25 slots) of managed devices with saved walls, immediate-save device
+  assignment, move / swap (drag and drop and MOVE TO SLOT / SWAP WITH), an expanded device view that reuses the
+  existing remote, keyboard and application launch, and an application-level Wall Mode. See `docs/SCREEN_WALL.md`.
+* Database schema v8 (additive): `screen_walls`, `screen_wall_slots`, a device-delete trigger; default "Main Wall".
+  Walls are part of backup / snapshot / restore, and device replacement transfers wall assignments.
+* `ScreenSource` abstraction and stream lifecycle manager. **No device screen source exists**: tiles show metadata
+  and "screen preview not available". Research in `docs/SCREEN_CAPTURE_RESEARCH.md`.
+* Role actions `screenwall.view/control/edit/manage` (documented, not enforced).
+* UNCHANGED and still open: Google TV text entry remains an unverified release blocker (see 0.10.11,
+  `docs/GOOGLE_TV_TEXT_RESEARCH.md`). Nothing in this release has been hardware tested.
+
+## 0.10.11
+* Google TV text transport investigation: GoogleTVImeSession, Text Lab, selectable transports. See
+  `docs/GOOGLE_TV_TEXT_RESEARCH.md` and `docs/ANDROID_IME.md`.
+
+Earlier versions: see `README.md` and the documents under `docs/`.

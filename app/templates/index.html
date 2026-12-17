@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Streaming Device Fleet Controller</title>
+  <link rel="icon" href="/static/brand/lines-dev.ico" sizes="any">
+  <link rel="icon" href="/static/brand/icon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="/static/brand/icon-180.png">
+  <link rel="stylesheet" href="/static/css/app.css">
+</head>
+<body>
+  <div class="app">
+    <aside class="rail" aria-label="Application">
+      <a class="rail-brand" href="#/dashboard" aria-label="Lines Dev Ltd – Streaming Device Fleet Controller – Overview">
+        <img class="rail-logo" src="/static/brand/lines-dev-logo.png" width="480" height="333" alt="Lines Dev Ltd">
+        <img class="rail-mark" src="/static/brand/lines-dev-mark.png" width="192" height="120" alt="Lines Dev Ltd">
+        <span class="rail-product">Streaming Device Fleet Controller</span>
+      </a>
+      <nav class="nav" id="nav" aria-label="Main"></nav>
+      <div class="rail-foot">
+        <div class="rail-site hidden" id="rail-site" title="Installation"></div>
+        <div class="update-slot hidden" id="update-slot"></div>
+        <div class="sysbar" id="sysbar" aria-label="System status"></div>
+        <div class="copy">&copy; 2026 Lines Dev Ltd.<br>All rights reserved.</div>
+      </div>
+    </aside>
+    <div class="main">
+      <header class="cmdbar">
+        <div class="cmd-left"><h1 id="cmd-title"></h1><span class="cmd-meta" id="cmd-meta"></span></div>
+        <div class="cmd-right">
+          <div class="search hidden" id="cmd-search"></div>
+          <div class="cmd-actions" id="cmd-actions"></div>
+          <div class="cmd-tools" id="cmd-tools"></div>
+        </div>
+      </header>
+      <main class="view" id="view"></main>
+    </div>
+  </div>
+  <div id="drawer-root"></div>
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+  <div id="modal-root"></div>
+  <script type="module" src="/static/js/main.js"></script>
+</body>
+</html>

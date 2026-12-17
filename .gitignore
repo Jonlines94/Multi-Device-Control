@@ -1,0 +1,28 @@
+# Secrets / runtime data - NEVER commit
+data/*
+!data/.gitkeep
+logs/*
+!logs/.gitkeep
+.env
+*.env
+pyatv_storage.json
+*.db
+*.sqlite
+*.sqlite3
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.egg-info/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Build output
+build/
+dist/
