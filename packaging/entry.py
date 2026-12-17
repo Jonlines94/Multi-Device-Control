@@ -1,7 +1,7 @@
-"""PyInstaller entry point for StreamingDeviceFleetController.exe (same as `python -m app.launcher`)."""
+"""PyInstaller entry point for StreamingDeviceFleetController.exe - the desktop program (app/desktop.py)."""
 import sys
 
-from app.launcher import run
+from app.desktop import main
 
 if __name__ == "__main__":
-    sys.exit(run())
+    sys.exit(main())

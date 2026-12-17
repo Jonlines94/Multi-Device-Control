@@ -1,0 +1,187 @@
+"""Desktop program entry point (0.15.0): StreamingDeviceFleetController.exe.
+
+The controller opens in its OWN application window (Microsoft Edge WebView2, built into Windows 10/11) - no console
+window, no browser tab. The engine that talks to the Apple TVs and Google TVs runs inside the same process on
+127.0.0.1 only, and stops when the window is closed. Closing the window quits the program.
+
+    StreamingDeviceFleetController.exe            normal start
+    StreamingDeviceFleetController.exe --demo     simulated devices, separate temporary data
+    --headless-check                              start the engine, verify /api/health, exit (used by the build)
+
+`python -m app.launcher` (browser mode) is still available for development.
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+import socket
+import sys
+import threading
+import time
+import urllib.request
+
+PRODUCT = "Streaming Device Fleet Controller"
+
+
+def _fix_streams() -> None:
+    # A windowed (no-console) EXE has no stdout/stderr; libraries that print must not crash.
+    for name in ("stdout", "stderr"):
+        if getattr(sys, name) is None:
+            setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))  # noqa: SIM115
+
+
+def message(text: str, title: str = PRODUCT, error: bool = True) -> None:
+    """Show a Windows message box (there is no console to print to)."""
+    if sys.platform == "win32":
+        import ctypes
+
+        ctypes.windll.user32.MessageBoxW(None, text, title, 0x10 if error else 0x40)
+    else:
+        print(f"{title}: {text}", file=sys.stderr)
+
+
+def _health(port: int) -> dict | None:
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=1.5) as r:
+            return json.loads(r.read().decode())
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _port_free(port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        try:
+            s.bind(("127.0.0.1", port))
+            return True
+        except OSError:
+            return False
+
+
+def _any_free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def _serve(server) -> None:
+    from app.launcher import _run_selector
+
+    if sys.platform == "win32":
+        _run_selector(server.serve())      # pyatv / zeroconf need the Selector loop on Windows
+    else:
+        asyncio.run(server.serve())
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=PRODUCT)
+    parser.add_argument("--demo", action="store_true", help="simulated devices in a separate temporary data folder")
+    parser.add_argument("--headless-check", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--no-browser", action="store_true", help=argparse.SUPPRESS)   # accepted for old shortcuts
+    args, _unknown = parser.parse_known_args(argv)
+    if args.demo:
+        os.environ["ATVFC_DEMO"] = "1"     # must be set before app.config is imported
+    _fix_streams()
+
+    try:
+        import uvicorn
+
+        import app.main  # noqa: F401  (imports every service: a missing package is reported here, by name)
+    except ImportError as exc:
+        message(f"A required component is missing: {exc.name}\n\nReinstall the program. If this keeps happening, "
+                "report this message.")
+        return 1
+
+    from app import config
+    from app.database.db import Database
+    from app.logging_setup import setup_logging
+
+    setup_logging("fleet-controller")
+    import logging
+
+    log = logging.getLogger("atvfc.desktop")
+    try:
+        db = Database()
+        db.init()
+    except Exception as exc:  # noqa: BLE001
+        log.exception("database could not be opened")
+        message(f"The fleet database could not be opened:\n{exc}\n\nCheck that this folder is writable:\n"
+                f"{config.DB_FILE.parent}")
+        return 1
+
+    # Engine port: the usual one if it is free (keeps saved views), any free one otherwise. Local only.
+    port = config.PORT
+    if not _port_free(port):
+        if _health(port) and not args.headless_check:
+            message(f"{PRODUCT} is already running.", error=False)
+            return 0
+        port = _any_free_port()
+
+    from app.main import create_app
+
+    server = uvicorn.Server(uvicorn.Config(create_app(), host="127.0.0.1", port=port,
+                                           log_config=None, access_log=False))
+    errors: list[BaseException] = []
+
+    def run_engine() -> None:
+        try:
+            _serve(server)
+        except BaseException as exc:  # noqa: BLE001
+            log.exception("engine stopped")
+            errors.append(exc)
+
+    engine = threading.Thread(target=run_engine, name="engine", daemon=True)
+    engine.start()
+    deadline = time.time() + 60
+    while not server.started and engine.is_alive() and time.time() < deadline:
+        time.sleep(0.1)
+    if not server.started:
+        detail = f"{type(errors[0]).__name__}: {errors[0]}" if errors else "it did not start in time"
+        message(f"{PRODUCT} could not start ({detail}).\n\nThe log is in:\n{config.LOG_DIR}")
+        return 1
+    url = f"http://127.0.0.1:{port}/"
+    log.info("engine running on %s", url)
+
+    if args.headless_check:
+        h = _health(port)
+        print(json.dumps(h))
+        server.should_exit = True
+        engine.join(15)
+        return 0 if h and h.get("ok") else 1
+
+    try:
+        import webview
+    except ImportError:
+        message("The window component is missing. Reinstall the program.")
+        server.should_exit = True
+        return 1
+    try:
+        webview.settings["ALLOW_DOWNLOADS"] = True       # backups, CSV exports, support bundles
+        webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = True
+    except Exception:  # noqa: BLE001 - older pywebview
+        pass
+
+    title = PRODUCT + (" - DEMO (simulated devices)" if config.DEMO_MODE else "")
+    webview.create_window(title, url, width=1440, height=900, min_size=(1100, 700),
+                          background_color="#0E1116", text_select=True)
+    storage = config.DATA_DIR / "window"
+    storage.mkdir(parents=True, exist_ok=True)
+    try:
+        webview.start(private_mode=False, storage_path=str(storage))   # keeps saved views between runs
+    except Exception as exc:  # noqa: BLE001
+        log.exception("window could not open")
+        message(f"The program window could not open ({exc}).\n\nMicrosoft Edge WebView2 Runtime is required; it is "
+                "part of Windows 10 and 11 and can be installed from microsoft.com/edge/webview2.")
+        server.should_exit = True
+        return 1
+
+    # Window closed: stop the engine and quit.
+    log.info("window closed - stopping")
+    server.should_exit = True
+    engine.join(10)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

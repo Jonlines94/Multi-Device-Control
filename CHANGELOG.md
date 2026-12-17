@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.15.0 - A real desktop program
+* The controller now opens in **its own program window** - no console window and no browser tab. Closing the window
+  quits the program completely.
+* The window is Microsoft Edge WebView2, which is part of Windows 10 and 11, so nothing extra is installed. The engine
+  that talks to the Apple TVs and Google TVs runs inside the same program, reachable from this computer only.
+* Downloads (backups, CSV exports, support bundles) and file pickers work inside the window; links to websites open in
+  the normal browser. Saved views and layout are kept between runs.
+* If the program is already open, starting it again says so instead of opening a second copy.
+* Start-up problems are shown in a message box (with the log folder), since there is no console any more.
+* In-app updates close the window, install, and open the program again.
+* For development, `python -m app.launcher` still runs it in a browser.
+* Tests: `tests/test_desktop0150.py`.
+
 ## 0.14.0 - Windows installer and in-app updates
 * NEW **Windows EXE and installer** (`StreamingDeviceFleetController-Setup-<version>.exe`): per-user install, no administrator prompt,
   no Python or `setup.bat`. Start-menu shortcuts (normal and demo mode), optional desktop shortcut. Built by

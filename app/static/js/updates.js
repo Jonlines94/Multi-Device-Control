@@ -34,7 +34,7 @@ export function showUpdateDialog() {
     body: [
       notes ? h('pre', { class: 'update-notes', text: notes }) : h('p', { class: 'dim', text: 'No release notes were published.' }),
       h('p', { class: 'dim', style: { marginTop: '10px' }, text: info.can_install
-        ? 'The update downloads, is checked, installs and restarts the app by itself. Devices, pairings, accounts and settings are kept.'
+        ? 'The update downloads, is checked, installs and reopens the program by itself. Devices, pairings, accounts and settings are kept.'
         : info.install_hint || '' }),
     ],
     footer: [
@@ -60,7 +60,7 @@ export async function installUpdate() {
     h('div', { class: 'update-box' },
       h('div', { class: 'spinner', 'aria-hidden': 'true' }),
       h('h2', { text: `Installing version ${target}` }),
-      h('p', { class: 'dim', text: 'The app closes, updates and starts again. This page reloads by itself - keep it open.' })));
+      h('p', { class: 'dim', text: 'The program closes, installs the update and opens again by itself.' })));
   document.body.append(overlay);
   const started = Date.now();
   const poll = async () => {
@@ -71,7 +71,7 @@ export async function installUpdate() {
     } catch (e) { /* server is restarting */ }
     if (Date.now() - started > 5 * 60 * 1000) {
       clear(overlay.firstChild).append(h('h2', { text: 'The update is taking longer than expected' }),
-        h('p', { class: 'dim', text: 'Start the app again from the Start menu. If the old version opens, the update did not finish - try again from About.' }));
+        h('p', { class: 'dim', text: 'Start the program again from the Start menu. If the old version opens, the update did not finish - try again from About.' }));
       return;
     }
     setTimeout(poll, 2000);

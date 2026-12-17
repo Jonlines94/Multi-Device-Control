@@ -54,7 +54,7 @@ Name: "{group}\{#MyAppName} (demo mode)"; Filename: "{app}\{#MyAppExe}"; Paramet
 Name: "{userdesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExe}"; Tasks: desktopicon
 
 [Run]
-; Normal install: offer to start. In-app update (/RELAUNCH): start again; the open browser tab reloads itself.
+; Normal install: offer to start. In-app update (/RELAUNCH): open the program again.
 Filename: "{app}\{#MyAppExe}"; Description: "Start {#MyAppName}"; Flags: nowait postinstall skipifsilent
 Filename: "{app}\{#MyAppExe}"; Parameters: "--no-browser"; Flags: nowait; Check: IsRelaunch
 

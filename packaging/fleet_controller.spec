@@ -18,13 +18,14 @@ hiddenimports = collect_submodules("app")         # every API/service module, in
 
 # pyatv loads its protocol modules dynamically and ships protobuf / plist resources.
 # androidtvremote2 ships generated protobuf modules. zeroconf has compiled submodules.
-for pkg in ("pyatv", "androidtvremote2", "zeroconf"):
+# pywebview (window) + pythonnet / clr_loader (Edge WebView2 bridge) ship DLLs and JS resources.
+for pkg in ("pyatv", "androidtvremote2", "zeroconf", "webview", "pythonnet", "clr_loader"):
     d, b, h = collect_all(pkg)
     datas += d
     binaries += b
     hiddenimports += h
 hiddenimports += collect_submodules("uvicorn")
-hiddenimports += ["miniaudio", "aiofiles", "httpx", "httpcore", "chacha20poly1305_reuseable", "srptools"]
+hiddenimports += ["clr", "miniaudio", "aiofiles", "httpx", "httpcore", "chacha20poly1305_reuseable", "srptools"]
 datas += collect_data_files("certifi")
 
 a = Analysis(
@@ -33,7 +34,7 @@ a = Analysis(
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
-    excludes=["tkinter", "pytest", "tests", "tools"],
+    excludes=["tkinter", "pytest", "tests", "tools", "PyQt5", "PyQt6", "PySide2", "PySide6", "gi", "cefpython3"],
     noarchive=False,
 )
 pyz = PYZ(a.pure)
@@ -44,7 +45,7 @@ exe = EXE(
     exclude_binaries=True,
     name=EXE_NAME,
     icon=str(ROOT / "app" / "static" / "brand" / "lines-dev.ico"),
-    console=True,          # the window IS the server: closing it stops the controller (as before)
+    console=False,         # 0.15.0: a desktop program with its own window - no console
     upx=False,
 )
 coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name=EXE_NAME)

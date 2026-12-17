@@ -5,7 +5,7 @@ a house, an office - 1 to 100+ devices) from one screen. Nothing leaves your net
 telemetry, no CDN. It makes **no assumptions** about your network (VLANs, subnets, switches,
 firewalls or mDNS forwarding).
 
-> **Status: 0.14.0** (Windows installer and in-app updates; 0.13.0 application accounts and readiness; see CHANGELOG) - 0.12.1 (startup fix: httpx runtime dependency; see CHANGELOG) - 0.12.0: (not 1.0; **Screen acquisition**: network video sources feed real pictures into the 5x5 Screen Wall, plus the Screen Capture Lab; native Apple capture is an UNVERIFIED prototype and Google TV native capture is unavailable, see `docs/SCREEN_SOURCES.md` and `docs/SCREEN_CAPTURE_RESEARCH.md`; 0.11.0 added the **Screen Wall** 5x5 multiviewer, see `docs/SCREEN_WALL.md`; on top of 0.10.x discovery reliability fixes - **IMPLEMENTED, REQUIRES REAL NETWORK VALIDATION**, see `docs/DISCOVERY_PIPELINE.md`) - fleet management, commissioning and product infrastructure on top of 0.9.0: hierarchical
+> **Status: 0.15.0** (desktop program window; 0.14.0 Windows installer and in-app updates; 0.13.0 application accounts and readiness; see CHANGELOG) - 0.12.1 (startup fix: httpx runtime dependency; see CHANGELOG) - 0.12.0: (not 1.0; **Screen acquisition**: network video sources feed real pictures into the 5x5 Screen Wall, plus the Screen Capture Lab; native Apple capture is an UNVERIFIED prototype and Google TV native capture is unavailable, see `docs/SCREEN_SOURCES.md` and `docs/SCREEN_CAPTURE_RESEARCH.md`; 0.11.0 added the **Screen Wall** 5x5 multiviewer, see `docs/SCREEN_WALL.md`; on top of 0.10.x discovery reliability fixes - **IMPLEMENTED, REQUIRES REAL NETWORK VALIDATION**, see `docs/DISCOVERY_PIPELINE.md`) - fleet management, commissioning and product infrastructure on top of 0.9.0: hierarchical
 > locations, tags, saved views, health and maintenance, a commissioning workflow with reports, device replacement,
 > backup packages / snapshots / restore, a sanitised support bundle, CSV import and export, an audit log, a
 > notification centre, a CTRL+K command palette and a demo mode. See `docs/FLEET_MANAGEMENT.md`.
@@ -22,7 +22,8 @@ firewalls or mDNS forwarding).
 
 Download the latest `StreamingDeviceFleetController-Setup-<version>.exe` from the repository's
 [Releases](https://github.com/Jonlines94/Multi-Device-Control/releases/latest) page, run it, and start the controller from the
-Start menu. No administrator rights, Python or setup scripts are needed.
+Start menu. It opens in its own window like any other program, and closing the window quits it. No administrator
+rights, Python or setup scripts are needed.
 
 **Updates are automatic.** The installed app checks for a new release shortly after it starts and every 6 hours. When
 one is available, "Update available" appears in the sidebar: one click downloads it, checks it, installs it and restarts

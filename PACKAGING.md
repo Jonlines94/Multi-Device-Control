@@ -1,5 +1,8 @@
 # Packaging, releases and in-app updates
 
+Since 0.15.0 the EXE is a desktop program (`app/desktop.py`): one process, its own window (Edge WebView2 via pywebview),
+no console, no browser tab. The engine runs inside it on 127.0.0.1 and stops when the window closes.
+
 The end user downloads `StreamingDeviceFleetController-Setup-<version>.exe`, installs it, and runs it. They never install Python,
 run `setup.bat` or learn that pyatv exists. After that, the app keeps itself up to date.
 
@@ -11,7 +14,8 @@ run `setup.bat` or learn that pyatv exists. After that, the app keeps itself up 
 2. If `PROJECT_VERSION` in `app/config.py` has **no tag yet**, on Windows it:
    * installs the runtime dependencies only (`requirements.txt` + `requirements-lock.txt`) and PyInstaller,
    * builds `dist/StreamingDeviceFleetController/` from `packaging/fleet_controller.spec`,
-   * **starts the built EXE and waits for `/api/health` to report the new version** (smoke test),
+   * **starts the built EXE with `--headless-check`** (engine must start and answer `/api/health`) and checks the window
+     component (WebView2 loader, pythonnet) is bundled,
    * wraps it with Inno Setup (`packaging/installer.iss`),
    * writes `<installer>.sha256`,
    * publishes GitHub Release `v<version>` with both files and the matching `CHANGELOG.md` section as notes.
@@ -35,7 +39,7 @@ If the version already has a tag, the push only runs the tests.
   Drafts and pre-releases are never offered.
 * Install and restart: downloads to `%TEMP%\SDFC-update`, verifies SHA-256 (refuses on mismatch or missing checksum), runs
   `Setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /RELAUNCH`, then the app exits. The installer replaces the
-  program files and starts the app again (`--no-browser`); the open browser tab notices the new version and reloads.
+  program files and opens the program again.
 * The install is per-user (`%LOCALAPPDATA%\Programs\StreamingDeviceFleetController`), so no administrator prompt interrupts it.
 * Data stays in `%LOCALAPPDATA%\AppleTVFleetController` (database, pairings, credentials, logs, backups).
 * `ATVFC_UPDATES=0` switches checks off; `ATVFC_UPDATE_REPO=owner/repo` points at another repository.
