@@ -1,0 +1,50 @@
+# Builds the separate Apple TV Screen Test tool (GPL-3.0, bundles pymobiledevice3) and publishes it as a
+# PRE-RELEASE, so the Fleet Controller's in-app updater (releases/latest) never offers it.
+name: Apple TV Screen Test
+
+on:
+  push:
+    branches: [main]
+    paths: ["tools/atv_screen_test/**", ".github/workflows/atv-screen-test.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r tools/atv_screen_test/requirements.txt "pyinstaller>=6.10"
+      - name: Read version
+        id: ver
+        run: |
+          $v = python -c "import re;print(re.search(r'TOOL_VERSION = .([0-9.]+).', open('tools/atv_screen_test/atv_screen_test.py').read()).group(1))"
+          "version=$v" >> $env:GITHUB_OUTPUT
+      - name: Build EXE
+        run: pyinstaller --noconfirm --clean --distpath dist tools/atv_screen_test/atv_screen_test.spec
+      - name: Self-test - the EXE starts and every module it needs is inside
+        run: |
+          $out = & dist\AppleTV-Screen-Test.exe --selftest
+          Write-Host $out
+          if ($LASTEXITCODE -ne 0 -or "$out" -notmatch "selftest ok") { throw "self-test failed" }
+      - name: Publish pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "atv-screen-test-v${{ steps.ver.outputs.version }}"
+          gh release delete $tag --yes --cleanup-tag 2>$null
+          gh release create $tag dist\AppleTV-Screen-Test.exe --prerelease `
+            --title "Apple TV Screen Test ${{ steps.ver.outputs.version }}" `
+            --notes "Diagnostic tool: measures how fast the Fleet Controller can see an Apple TV's screen (screenshots and tvOS 27 live video). GPL-3.0 (bundles pymobiledevice3). Not part of the controller; never offered by its auto-update." `
+            --target "${{ github.sha }}"
