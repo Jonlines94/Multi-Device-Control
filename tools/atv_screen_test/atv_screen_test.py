@@ -1,40 +1,249 @@
 """Apple TV Screen Test - how fast can the Fleet Controller see an Apple TV's screen?
 
-A separate diagnostic program (GPL-3.0, because it bundles pymobiledevice3). It:
+A separate diagnostic program with its own window (no console). GPL-3.0, because it bundles pymobiledevice3. It:
 
   1. pairs with ONE Apple TV using the PIN the Apple TV shows (once; the pairing is remembered),
   2. connects to it over the network with a userspace tunnel (no administrator rights, no drivers),
   3. measures SCREENSHOTS: frames per second, time per frame, image size and resolution,
-  4. measures LIVE VIDEO (the stream Xcode's Device Hub uses, tvOS 27+): frames per second and data rate,
-     and shows it in the browser so you can judge it by eye,
-  5. writes everything to "Apple TV Screen Test" on the Desktop (results.txt, sample screenshots, debug log).
+  4. measures LIVE VIDEO (the stream Xcode's Device Hub uses, tvOS 27+): frames per second, and shows it in the
+     browser so it can be judged by eye,
+  5. writes everything to "Apple TV Screen Test" on the Desktop (results.txt, sample screenshots, debug.log).
 
 Protected video (Netflix, Apple TV app films...) is expected to be BLACK in both tests. That is correct.
+
+Threads: the window (tkinter) runs on the main thread; the test runs in an asyncio loop on a worker thread.
+Questions to the user are asked with modal dialogs on the window thread (TkUi.modal) while the worker waits.
 """
 from __future__ import annotations
 
 import asyncio
+import builtins
 import logging
 import os
 import platform
+import queue
 import socket
 import statistics
 import sys
+import threading
 import time
 import traceback
 import webbrowser
 from datetime import datetime
 from pathlib import Path
+from typing import Any, Callable, Optional
 
-TOOL_VERSION = "1.0.0"
+TOOL_VERSION = "1.1.0"
+TITLE = "Apple TV Screen Test"
 SCREENSHOT_SECONDS = 20
 VIDEO_SECONDS = 30
 
-# ------------------------------------------------------------------ output helpers
-
-OUT_DIR: Path
+OUT_DIR = Path.cwd()
 REPORT: list[str] = []
 
+
+# ================================================================== user interface
+
+class Ui:
+    """Facade the test steps talk to. This base class is the headless version (used by tests)."""
+
+    def log(self, text: str = "", bold: bool = False) -> None:
+        print(text, flush=True)
+
+    def status(self, text: str) -> None:
+        print(f"[{text}]", flush=True)
+
+    # Blocking questions - called from the worker thread.
+    def info(self, title: str, text: str) -> None:
+        print(f"{title}: {text}")
+
+    def yes_no(self, title: str, text: str) -> bool:
+        return True
+
+    def choose(self, title: str, text: str, options: list[str]) -> Optional[int]:
+        return 0
+
+    def ask_pin(self) -> str:
+        return ""
+
+    def finished(self, ok: bool) -> None:
+        pass
+
+
+UI: Ui = Ui()
+
+
+class TkUi(Ui):
+    def __init__(self) -> None:
+        import tkinter as tk
+        from tkinter import font, ttk
+
+        if sys.platform == "win32":
+            try:   # sharp text on high-DPI screens
+                import ctypes
+                ctypes.windll.shcore.SetProcessDpiAwareness(1)
+            except Exception:  # noqa: BLE001
+                pass
+        self.tk = tk
+        self.root = tk.Tk()
+        self.root.title(f"{TITLE} {TOOL_VERSION}")
+        self.root.geometry("860x620")
+        self.root.minsize(640, 420)
+        try:
+            ico = Path(getattr(sys, "_MEIPASS", Path(__file__).parent)) / "lines-dev.ico"
+            if ico.exists():
+                self.root.iconbitmap(default=str(ico))
+        except Exception:  # noqa: BLE001
+            pass
+        self._q: "queue.Queue[Callable[[], None]]" = queue.Queue()
+
+        base = font.nametofont("TkDefaultFont").actual()["family"]
+        mono = "Consolas" if sys.platform == "win32" else "Courier"
+        head = ttk.Frame(self.root, padding=(16, 14, 16, 6))
+        head.pack(fill="x")
+        ttk.Label(head, text=TITLE, font=(base, 15, "bold")).pack(anchor="w")
+        ttk.Label(head, text="Measures how fast the Fleet Controller can see an Apple TV's screen.",
+                  foreground="#555").pack(anchor="w")
+        self.status_var = tk.StringVar(value="Ready")
+        ttk.Label(head, textvariable=self.status_var, font=(base, 11, "bold"), foreground="#1f5fbf").pack(
+            anchor="w", pady=(10, 0))
+
+        body = ttk.Frame(self.root, padding=(16, 4, 16, 4))
+        body.pack(fill="both", expand=True)
+        self.text = tk.Text(body, wrap="word", relief="solid", borderwidth=1, padx=10, pady=8,
+                            font=(mono, 10), state="disabled")
+        sb = ttk.Scrollbar(body, command=self.text.yview)
+        self.text.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        self.text.pack(side="left", fill="both", expand=True)
+        self.text.tag_configure("bold", font=(mono, 10, "bold"))
+
+        foot = ttk.Frame(self.root, padding=(16, 8, 16, 14))
+        foot.pack(fill="x")
+        self.start_btn = ttk.Button(foot, text="Start test", command=self._start)
+        self.start_btn.pack(side="right")
+        self.folder_btn = ttk.Button(foot, text="Open results folder", command=self._open_folder, state="disabled")
+        self.folder_btn.pack(side="right", padx=(0, 8))
+        self.root.protocol("WM_DELETE_WINDOW", self._close)
+        self._on_start: Optional[Callable[[], None]] = None
+        self.root.after(50, self._pump)
+
+    # ---- window-thread plumbing
+    def _pump(self) -> None:
+        try:
+            while True:
+                self._q.get_nowait()()
+        except queue.Empty:
+            pass
+        self.root.after(50, self._pump)
+
+    def _post(self, fn: Callable[[], None]) -> None:
+        self._q.put(fn)
+
+    def modal(self, fn: Callable[[], Any]) -> Any:
+        """Run fn on the window thread and wait for its answer (worker thread only)."""
+        done = threading.Event()
+        box: dict[str, Any] = {}
+
+        def run() -> None:
+            try:
+                box["v"] = fn()
+            finally:
+                done.set()
+        self._post(run)
+        done.wait()
+        return box.get("v")
+
+    # ---- facade
+    def log(self, text: str = "", bold: bool = False) -> None:
+        def add() -> None:
+            self.text.configure(state="normal")
+            self.text.insert("end", text + "\n", ("bold",) if bold else ())
+            self.text.see("end")
+            self.text.configure(state="disabled")
+        self._post(add)
+
+    def status(self, text: str) -> None:
+        self._post(lambda: self.status_var.set(text))
+
+    def info(self, title: str, text: str) -> None:
+        from tkinter import messagebox
+        self.modal(lambda: messagebox.showinfo(title, text, parent=self.root))
+
+    def yes_no(self, title: str, text: str) -> bool:
+        from tkinter import messagebox
+        return bool(self.modal(lambda: messagebox.askyesno(title, text, parent=self.root)))
+
+    def choose(self, title: str, text: str, options: list[str]) -> Optional[int]:
+        def dialog() -> Optional[int]:
+            tk = self.tk
+            from tkinter import ttk
+            win = tk.Toplevel(self.root)
+            win.title(title)
+            win.transient(self.root)
+            win.grab_set()
+            ttk.Label(win, text=text, padding=(14, 12, 14, 6), wraplength=420).pack(anchor="w")
+            lb = tk.Listbox(win, height=min(12, max(3, len(options))), width=60, activestyle="dotbox")
+            for o in options:
+                lb.insert("end", o)
+            lb.selection_set(0)
+            lb.pack(padx=14, fill="both", expand=True)
+            picked: dict[str, Optional[int]] = {"i": None}
+
+            def ok(_e: Any = None) -> None:
+                sel = lb.curselection()
+                picked["i"] = sel[0] if sel else None
+                win.destroy()
+            lb.bind("<Double-Button-1>", ok)
+            ttk.Button(win, text="OK", command=ok).pack(pady=12)
+            win.bind("<Return>", ok)
+            win.update_idletasks()   # centre over the main window and take the keyboard
+            x = self.root.winfo_rootx() + (self.root.winfo_width() - win.winfo_width()) // 2
+            y = self.root.winfo_rooty() + (self.root.winfo_height() - win.winfo_height()) // 3
+            win.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+            win.focus_force()
+            lb.focus_set()
+            lb.activate(0)
+            self.root.wait_window(win)
+            return picked["i"]
+        return self.modal(dialog)
+
+    def ask_pin(self) -> str:
+        from tkinter import simpledialog
+        pin = self.modal(lambda: simpledialog.askstring(
+            "Apple TV PIN", "Type the PIN shown on the TV:", parent=self.root))
+        return (pin or "").strip()
+
+    def finished(self, ok: bool) -> None:
+        def done() -> None:
+            self.folder_btn.configure(state="normal")
+            self.start_btn.configure(text="Close", state="normal", command=self._close)
+        self._post(done)
+
+    # ---- buttons
+    def _start(self) -> None:
+        self.start_btn.configure(state="disabled")
+        if self._on_start:
+            self._on_start()
+
+    def _open_folder(self) -> None:
+        try:
+            if sys.platform == "win32":
+                os.startfile(OUT_DIR)  # noqa: S606
+            else:
+                webbrowser.open(OUT_DIR.as_uri())
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _close(self) -> None:
+        try:
+            write_report()
+        finally:
+            self.root.destroy()
+            os._exit(0)   # stop the test thread and any live stream at once
+
+
+# ================================================================== helpers
 
 def out_dir() -> Path:
     for base in (Path.home() / "OneDrive" / "Desktop", Path.home() / "Desktop", Path.home()):
@@ -46,30 +255,30 @@ def out_dir() -> Path:
 
 
 def say(text: str = "") -> None:
-    print(text, flush=True)
+    UI.log(text)
+    logging.info("ui: %s", text)
 
 
 def note(text: str) -> None:
-    """Print AND keep for results.txt."""
+    """Show AND keep for results.txt."""
     say(text)
     REPORT.append(text)
 
 
 def heading(text: str) -> None:
-    say()
-    say("=" * 64)
-    say(" " + text)
-    say("=" * 64)
+    UI.log("")
+    UI.log(text, bold=True)
+    UI.status(text)
     REPORT.append("")
     REPORT.append("## " + text)
 
 
-async def ask(prompt: str) -> str:
-    loop = asyncio.get_running_loop()
-    return (await loop.run_in_executor(None, input, prompt)).strip()
+async def in_thread(fn: Callable[..., Any], *args: Any) -> Any:
+    """Ask the user without blocking the asyncio loop (the live stream keeps running)."""
+    return await asyncio.get_running_loop().run_in_executor(None, fn, *args)
 
 
-def png_size(data: bytes) -> tuple[int, int] | None:
+def png_size(data: bytes) -> Optional[tuple[int, int]]:
     if len(data) > 24 and data[:8] == b"\x89PNG\r\n\x1a\n":
         return int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
     return None
@@ -87,24 +296,27 @@ def write_report() -> Path:
     return p
 
 
-# ------------------------------------------------------------------ step 1: pairing
+class Stop(Exception):
+    """Ends the test with a message for the user."""
+
+
+# ================================================================== step 1: pairing
 
 async def choose_or_pair() -> str:
     from pymobiledevice3.pair_records import iter_remote_paired_identifiers
 
     existing = sorted(set(iter_remote_paired_identifiers()))
     if existing:
-        say(f"This computer is already paired with {len(existing)} Apple TV(s) from an earlier run.")
-        a = await ask("Use that pairing? Press Enter for YES, or type N to pair a different Apple TV: ")
-        if a.lower() not in ("n", "no"):
+        use = await in_thread(UI.yes_no, TITLE,
+                              f"This computer is already paired with {len(existing)} Apple TV(s) from an earlier "
+                              "test.\n\nYes = use that pairing\nNo = pair a different Apple TV")
+        if use:
             if len(existing) == 1:
                 return existing[0]
-            for i, ident in enumerate(existing, 1):
-                say(f"  {i}. {ident}")
-            while True:
-                a = await ask("Type the number of the Apple TV to test: ")
-                if a.isdigit() and 1 <= int(a) <= len(existing):
-                    return existing[int(a) - 1]
+            i = await in_thread(UI.choose, TITLE, "Which paired Apple TV should be tested?", existing)
+            if i is None:
+                raise Stop("No Apple TV was chosen.")
+            return existing[i]
     return await pair_new(set(existing))
 
 
@@ -115,12 +327,11 @@ async def pair_new(before: set[str]) -> str:
     from pymobiledevice3.pair_records import iter_remote_paired_identifiers
     from pymobiledevice3.remote.tunnel_service import RemotePairingManualPairingService
 
-    heading("STEP 1 - PAIR WITH THE APPLE TV")
-    say("On the Apple TV you want to test:")
-    say("  Settings  >  Remotes and Devices  >  Remote App and Devices")
-    say("Stay on that screen (the Apple TV is now looking for devices).")
-    await ask("Press Enter when the Apple TV is on that screen... ")
-
+    heading("Step 1 of 4 - Pair with the Apple TV")
+    await in_thread(UI.info, "Pair with the Apple TV",
+                    "On the Apple TV you want to test, open:\n\n"
+                    "Settings  >  Remotes and Devices  >  Remote App and Devices\n\n"
+                    "Stay on that screen, then click OK here.")
     devices = []
     for attempt in range(12):
         say("Looking for Apple TVs on the network..." if attempt == 0 else "  still looking...")
@@ -128,25 +339,20 @@ async def pair_new(before: set[str]) -> str:
         if devices:
             break
     if not devices:
-        raise SystemExit(
-            "No Apple TV was found in pairing mode.\n"
-            "Check: the Apple TV is on 'Remote App and Devices', and this PC is on the same network/VLAN\n"
-            "(Bonjour/mDNS must reach this PC).")
-
+        raise Stop("No Apple TV was found in pairing mode. Check that the Apple TV is on 'Remote App and Devices' "
+                   "and that this PC is on the same network.")
     if len(devices) == 1:
         device = devices[0]
-        say(f"Found: {device.device_name}")
     else:
-        for i, d in enumerate(devices, 1):
-            say(f"  {i}. {d.device_name}   ({', '.join(d.addresses[:2])})")
-        while True:
-            a = await ask("Type the number of the Apple TV to pair: ")
-            if a.isdigit() and 1 <= int(a) <= len(devices):
-                device = devices[int(a) - 1]
-                break
+        i = await in_thread(UI.choose, "Choose the Apple TV", "Several Apple TVs are in pairing mode. Which one?",
+                            [f"{d.device_name}   ({', '.join(d.addresses[:1])})" for d in devices])
+        if i is None:
+            raise Stop("No Apple TV was chosen.")
+        device = devices[i]
+    say(f"Pairing with {device.device_name}. A PIN appears on the TV - type it in the box that opens.")
 
-    say()
-    say("A 6-digit PIN will now appear on the TV. Type it here and press Enter.")
+    # pymobiledevice3 asks for the PIN with input(); answer it from a dialog instead (there is no console).
+    builtins.input = lambda prompt="": UI.ask_pin()  # type: ignore[assignment]
     for address in device.addresses:
         service = RemotePairingManualPairingService(device.identifier, address, device.port)
         try:
@@ -161,30 +367,30 @@ async def pair_new(before: set[str]) -> str:
                 pass
         break
     else:
-        raise SystemExit(f"Could not reach {device.device_name} at any of its addresses.")
+        raise Stop(f"Could not reach {device.device_name} at any of its addresses.")
 
     after = set(iter_remote_paired_identifiers())
     new = sorted(after - before) or ([device.identifier] if device.identifier in after else [])
     if not new:
-        raise SystemExit("Pairing did not complete. Run the test again and type the PIN shown on the TV.")
+        raise Stop("Pairing did not complete. Start the test again and type the PIN shown on the TV.")
     note(f"Paired with: {device.device_name}")
     return new[0]
 
 
-# ------------------------------------------------------------------ step 2: connect
+# ================================================================== step 2: connect
 
 async def connect(record: str):
     from pymobiledevice3.remote.userspace_tunnel import UserspaceRsdTunnel
 
-    heading("STEP 2 - CONNECT")
-    say("Opening a secure tunnel to the Apple TV (no administrator rights needed)...")
+    heading("Step 2 of 4 - Connect")
+    say("Opening a secure connection to the Apple TV (no administrator rights needed)...")
     t0 = time.perf_counter()
     tunnel = UserspaceRsdTunnel(serial=record, remotepairing=True)
     rsd = await tunnel.aopen()
     props = (rsd.peer_info or {}).get("Properties", {})
     note(f"Connected in {time.perf_counter() - t0:.1f} s")
-    note(f"Device: {props.get('DeviceName') or props.get('ProductType', '?')}  "
-         f"model {props.get('ProductType', '?')}  tvOS {rsd.product_version}  build {props.get('BuildVersion', '?')}")
+    note(f"Device: {props.get('DeviceName') or props.get('ProductType', '?')}   model {props.get('ProductType', '?')}"
+         f"   tvOS {rsd.product_version}   build {props.get('BuildVersion', '?')}")
     return tunnel, rsd
 
 
@@ -193,11 +399,11 @@ def services(rsd) -> set[str]:
 
 
 async def ensure_developer_image(rsd) -> None:
-    """Screen capture / video need Apple's Developer Disk Image mounted (downloaded automatically)."""
+    """Screen capture and video need Apple's Developer Disk Image mounted (downloaded automatically)."""
     need = {"com.apple.coredevice.screencaptureservice", "com.apple.coredevice.displayservice"}
     if need & services(rsd):
         return
-    say("Mounting Apple's developer image on the Apple TV (downloads once, about a minute)...")
+    say("Preparing the Apple TV (downloads Apple's developer image once, about a minute)...")
     try:
         from pymobiledevice3.services.mobile_image_mounter import auto_mount
         await auto_mount(rsd)
@@ -206,12 +412,12 @@ async def ensure_developer_image(rsd) -> None:
         note(f"Developer image: could not be mounted automatically ({type(exc).__name__}: {exc})")
 
 
-# ------------------------------------------------------------------ step 3: screenshots
+# ================================================================== step 3: screenshots
 
 async def screenshot_test(rsd) -> None:
     from pymobiledevice3.remote.core_device.screen_capture_service import ScreenCaptureService
 
-    heading(f"STEP 3 - SCREENSHOT SPEED ({SCREENSHOT_SECONDS} seconds)")
+    heading(f"Step 3 of 4 - Screenshot speed ({SCREENSHOT_SECONDS} seconds)")
     say("Leave the Apple TV on the home screen or a menu (not a film) for this test.")
     times: list[float] = []
     sizes: list[int] = []
@@ -229,7 +435,7 @@ async def screenshot_test(rsd) -> None:
                 res = res or png_size(img)
                 first = first or img
                 last = img
-                say(f"  frame {len(times):3d}: {dt * 1000:6.0f} ms   {len(img) / 1e6:5.2f} MB")
+                say(f"  screenshot {len(times):3d}: {dt * 1000:6.0f} ms   {len(img) / 1e6:5.2f} MB")
     except Exception as exc:  # noqa: BLE001
         note(f"Screenshots FAILED: {type(exc).__name__}: {exc}")
         logging.exception("screenshot test failed")
@@ -239,7 +445,7 @@ async def screenshot_test(rsd) -> None:
         (OUT_DIR / "screenshot_first.png").write_bytes(first)
         (OUT_DIR / "screenshot_last.png").write_bytes(last)
     total = sum(times)
-    note(f"Screenshots: {len(times)} in {total:.1f} s  =  {len(times) / total:.2f} frames per second")
+    note(f"Screenshots: {len(times)} in {total:.1f} s  =  {len(times) / total:.2f} per second")
     note(f"Time per screenshot: average {statistics.mean(times) * 1000:.0f} ms, "
          f"fastest {min(times) * 1000:.0f} ms, slowest {max(times) * 1000:.0f} ms")
     note(f"Image: {res[0]} x {res[1]}" if res else "Image: size unknown")
@@ -247,12 +453,12 @@ async def screenshot_test(rsd) -> None:
          f"(= {statistics.mean(sizes) * len(times) / total * 8 / 1e6:.0f} Mbit/s while running)")
 
 
-# ------------------------------------------------------------------ step 4: live video
+# ================================================================== step 4: live video
 
 async def video_test(rsd) -> None:
     from packaging.version import Version
 
-    heading(f"STEP 4 - LIVE VIDEO ({VIDEO_SECONDS} seconds)")
+    heading(f"Step 4 of 4 - Live video ({VIDEO_SECONDS} seconds)")
     if Version(rsd.product_version) < Version("27.0"):
         note(f"Live video: NOT AVAILABLE - needs tvOS 27 or later (this Apple TV runs {rsd.product_version}).")
         return
@@ -282,10 +488,10 @@ async def video_test(rsd) -> None:
         return
     note(f"Live video started in {time.perf_counter() - started:.1f} s")
 
-    url = f"http://127.0.0.1:{port}/"
-    webbrowser.open(url)
-    say(f"The live picture is opening in your browser: {url}")
+    webbrowser.open(f"http://127.0.0.1:{port}/")
+    say("The live picture is opening in your browser.")
     say("NOW: use the Apple TV remote to move around the menus, so there is motion to measure.")
+    UI.status("Live video - move around the Apple TV menus with the remote")
     per_second: list[int] = []
     prev = server._rtp_frames_received
     for s in range(VIDEO_SECONDS):
@@ -301,8 +507,10 @@ async def video_test(rsd) -> None:
         note(f"Live video: average {statistics.mean(per_second):.1f} frames/s over {len(per_second)} s, "
              f"peak {max(per_second)} frames/s, average while moving {statistics.mean(moving):.1f} frames/s")
         note("(A still screen sends very few frames on purpose - that is normal.)")
-    say()
-    await ask("The live picture keeps running so you can judge it by eye. Press Enter to stop it... ")
+    write_report()
+    await in_thread(UI.info, "Live picture",
+                    "The measurement is done. The live picture keeps running in your browser so you can judge it "
+                    "by eye.\n\nClick OK to stop it.")
     task.cancel()
     try:
         await task
@@ -310,9 +518,9 @@ async def video_test(rsd) -> None:
         pass
 
 
-# ------------------------------------------------------------------ main
+# ================================================================== orchestration
 
-async def run() -> None:
+async def run_steps() -> None:
     record = await choose_or_pair()
     tunnel, rsd = await connect(record)
     try:
@@ -326,67 +534,93 @@ async def run() -> None:
             pass
 
 
-def main() -> int:
-    global OUT_DIR
-    if "--selftest" in sys.argv:          # used by the build: everything imports
+def worker() -> None:
+    ok = False
+    try:
+        asyncio.run(run_steps())
+        ok = True
+    except Stop as exc:
+        note(f"STOPPED: {exc}")
+        UI.info(TITLE, str(exc))
+    except Exception as exc:  # noqa: BLE001
+        note(f"ERROR: {type(exc).__name__}: {exc}")
+        logging.error("unhandled error\n%s", traceback.format_exc())
+    write_report()
+    heading("Done" if ok else "Stopped")
+    say(f"Results are saved in: {OUT_DIR}")
+    say("Please send results.txt (and debug.log if anything failed) back in the chat.")
+    UI.status("Done - click 'Open results folder'" if ok else "Stopped - see the messages above")
+    UI.finished(ok)
+
+
+def selftest(result_file: Optional[str]) -> int:
+    """Used by the build: everything the test needs is inside the EXE. Writes to a file (no console)."""
+    lines = []
+    try:
+        import importlib.resources
+
+        import packaging.version  # noqa: F401
+        import pmd_pytcp  # noqa: F401  (the no-admin userspace network stack)
         import pymobiledevice3.cli.remote  # noqa: F401
         import pymobiledevice3.remote.core_device.screen_capture_service  # noqa: F401
         import pymobiledevice3.remote.core_device.screen_stream  # noqa: F401
         import pymobiledevice3.remote.userspace_tunnel  # noqa: F401
         import pymobiledevice3.services.mobile_image_mounter  # noqa: F401
-        import importlib.resources
-
-        import packaging.version  # noqa: F401
-        import pmd_pytcp  # noqa: F401  (the no-admin userspace network stack)
+        import tkinter  # noqa: F401
         from pymobiledevice3.bonjour import browse_remotepairing_manual_pairing
         from pymobiledevice3.pair_records import iter_remote_paired_identifiers
 
         res = [f.name for f in importlib.resources.files("pymobiledevice3.resources").iterdir()]
-        print("viewer resources:", len(res))
         assert "serve_web" in res, f"the live viewer files are missing from pymobiledevice3 resources: {res}"
+        lines.append(f"viewer resources: {len(res)}")
         list(iter_remote_paired_identifiers())
         try:   # exercises the Bonjour stack; a host without IPv6 networking is not a packaging fault
             found = asyncio.run(browse_remotepairing_manual_pairing(timeout=1))
-            print("bonjour browse ok:", len(found), "pairing-mode devices")
+            lines.append(f"bonjour browse ok: {len(found)} pairing-mode devices")
         except OSError as exc:
-            print("bonjour browse skipped (network):", exc)
-        print("selftest ok")
-        return 0
+            lines.append(f"bonjour browse skipped (network): {exc}")
+        lines.append("selftest ok")
+        code = 0
+    except Exception:  # noqa: BLE001
+        lines.append("selftest FAILED\n" + traceback.format_exc())
+        code = 1
+    text = "\n".join(lines)
+    if result_file:
+        Path(result_file).write_text(text, encoding="utf-8")
+    elif sys.stdout:
+        print(text)
+    return code
 
+
+def main() -> int:
+    global OUT_DIR, UI
+    if "--selftest" in sys.argv:
+        i = sys.argv.index("--selftest")
+        return selftest(sys.argv[i + 1] if len(sys.argv) > i + 1 else None)
+
+    for name in ("stdout", "stderr"):      # a windowed EXE has no console streams
+        if getattr(sys, name) is None:
+            setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))  # noqa: SIM115
     OUT_DIR = out_dir()
     logging.basicConfig(filename=OUT_DIR / "debug.log", level=logging.DEBUG,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s", force=True)
-    say(f"Apple TV Screen Test {TOOL_VERSION}")
-    say("Measures how fast the Fleet Controller can see an Apple TV's screen.")
-    REPORT.extend([f"Apple TV Screen Test {TOOL_VERSION}", f"Run: {datetime.now():%Y-%m-%d %H:%M}",
-                   f"PC: {platform.platform()}"])
-    code = 0
-    try:
-        asyncio.run(run())
-    except SystemExit as exc:
-        note(f"STOPPED: {exc}")
-        code = 1
-    except KeyboardInterrupt:
-        note("STOPPED by the user.")
-        code = 1
-    except Exception as exc:  # noqa: BLE001
-        note(f"ERROR: {type(exc).__name__}: {exc}")
-        logging.error("unhandled error\n%s", traceback.format_exc())
-        code = 1
-    path = write_report()
-    heading("DONE")
-    say(f"Results saved in: {OUT_DIR}")
-    say("Please send results.txt (and debug.log if anything failed) back in the chat.")
-    if sys.platform == "win32":
-        try:
-            os.startfile(OUT_DIR)  # noqa: S606
-        except OSError:
-            pass
-    try:
-        input("\nPress Enter to close this window.")
-    except (EOFError, KeyboardInterrupt):
-        pass
-    return code if path else 1
+    REPORT.extend([f"{TITLE} {TOOL_VERSION}", f"Run: {datetime.now():%Y-%m-%d %H:%M}", f"PC: {platform.platform()}"])
+
+    ui = TkUi()
+    UI = ui
+    ui.log("This test pairs with one Apple TV and measures:", bold=True)
+    ui.log("  - how fast screenshots of its screen can be taken")
+    ui.log("  - whether live video of its screen works (tvOS 27 or later), and how smooth it is")
+    ui.log("")
+    ui.log("Before you start:")
+    ui.log("  - this PC must be on the same network as the Apple TV (wired is best)")
+    ui.log("  - have the Apple TV remote to hand")
+    ui.log("  - films and protected video show as black - that is expected")
+    ui.log("")
+    ui.log("Click 'Start test' when ready.")
+    ui._on_start = lambda: threading.Thread(target=worker, name="test", daemon=True).start()
+    ui.root.mainloop()
+    return 0
 
 
 if __name__ == "__main__":

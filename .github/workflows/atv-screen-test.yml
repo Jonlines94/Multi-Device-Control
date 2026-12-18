@@ -35,9 +35,10 @@ jobs:
         run: pyinstaller --noconfirm --clean --distpath dist tools/atv_screen_test/atv_screen_test.spec
       - name: Self-test - the EXE starts and every module it needs is inside
         run: |
-          $out = & dist\AppleTV-Screen-Test.exe --selftest
+          $p = Start-Process "dist\AppleTV-Screen-Test.exe" -ArgumentList "--selftest", "selftest.txt" -Wait -PassThru
+          $out = Get-Content selftest.txt -Raw -ErrorAction SilentlyContinue
           Write-Host $out
-          if ($LASTEXITCODE -ne 0 -or "$out" -notmatch "selftest ok") { throw "self-test failed" }
+          if ($p.ExitCode -ne 0 -or "$out" -notmatch "selftest ok") { throw "self-test failed" }
       - name: Publish pre-release
         env:
           GH_TOKEN: ${{ github.token }}
