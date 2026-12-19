@@ -1,6 +1,4 @@
-# Diagnostic only: reproduces the operator's Mac path on real GitHub Macs and reports what happens.
-#   install a released .dmg -> open it like Finder does -> update it through the app's own updater -> does the new
-#   version start? Also checks code signatures (the usual cause of "the app will not open at all").
+# Diagnostic only: does each released Mac app start on macOS Tahoe (26)? Captures the error / crash report if not.
 name: Mac diagnose
 
 on:
@@ -14,80 +12,44 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15-intel
+          - runner: macos-26-intel
             arch: x86_64
-          - runner: macos-15
+          - runner: macos-26
             arch: arm64
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
     env:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
       APP: "/Applications/Streaming Device Fleet Controller.app"
     steps:
-      - name: Signatures of the released apps
-        run: |
-          for v in 0.16.0 0.17.0; do
-            echo "=================== $v (${{ matrix.arch }})"
-            gh release download "v$v" -R "$REPO" -p "StreamingDeviceFleetController-macos-${{ matrix.arch }}-$v.dmg" -D "dl$v"
-            MNT=$(hdiutil attach -nobrowse -readonly "dl$v/"*.dmg | tail -1 | awk -F'\t' '{print $NF}')
-            A="$MNT/Streaming Device Fleet Controller.app"
-            codesign -dv --verbose=2 "$A" 2>&1 | grep -E "Signature|Identifier|Format|flags|Sealed" || true
-            echo "--- verify --deep --strict:"; codesign --verify --deep --strict --verbose=2 "$A" 2>&1 | tail -5 || true
-            echo "--- helper:"; H=$(find "$A" -name atv-capture -type f); [ -n "$H" ] && { file "$H"; codesign -dv "$H" 2>&1 | grep -E "Signature|flags" || true; otool -L "$H" | head -12; }
-            hdiutil detach "$MNT" -quiet
-          done
-
-      - name: Install 0.16.0 and open it the way Finder does
-        run: |
-          MNT=$(hdiutil attach -nobrowse -readonly dl0.16.0/*.dmg | tail -1 | awk -F'\t' '{print $NF}')
-          cp -R "$MNT/Streaming Device Fleet Controller.app" /Applications/
-          hdiutil detach "$MNT" -quiet
-          open "$APP"
-          for i in $(seq 1 60); do curl -s -m 2 http://127.0.0.1:8765/api/health > h.json && break; sleep 1; done
-          echo "health:"; cat h.json || true; echo
-          pgrep -fl StreamingDeviceFleetController || echo "NOT RUNNING"
-
-      - name: Update to the latest release through the app's own updater
+      - name: Machine
+        run: sw_vers; uname -m
+      - name: Start each version on this macOS
         shell: bash {0}
         run: |
-          H='X-ATVFC-Request: 1'
-          curl -s -m 60 -X POST -H "$H" http://127.0.0.1:8765/api/update/check; echo
-          curl -s -m 600 -X POST -H "$H" http://127.0.0.1:8765/api/update/install; echo
-          echo "waiting for the old version to quit and the new one to start..."
-          NEW=""
-          for i in $(seq 1 120); do
-            V=$( (curl -s -m 2 http://127.0.0.1:8765/api/health | python3 -c "import sys,json;print(json.load(sys.stdin).get('version',''))") 2>/dev/null || true)
-            if [ -n "$V" ] && [ "$V" != "0.16.0" ]; then NEW="$V"; break; fi
-            sleep 1
+          for v in 0.16.0 0.17.0; do
+            echo; echo "#################### $v"
+            pkill -f StreamingDeviceFleetController; sleep 2; rm -rf "$APP"
+            rm -f "$HOME/Library/Logs/DiagnosticReports/"*Streaming* 2>/dev/null
+            gh release download "v$v" -R "$REPO" -p "StreamingDeviceFleetController-macos-${{ matrix.arch }}-$v.dmg" -D "dl$v" --clobber
+            MNT=$(hdiutil attach -nobrowse -readonly "dl$v/"*.dmg | tail -1 | awk -F'\t' '{print $NF}')
+            cp -R "$MNT/Streaming Device Fleet Controller.app" /Applications/; hdiutil detach "$MNT" -quiet
+            xattr -dr com.apple.quarantine "$APP"
+            echo "--- 1) started directly (like the Terminal command), 25 s:"
+            "$APP/Contents/MacOS/StreamingDeviceFleetController" > direct.log 2>&1 &
+            P=$!; sleep 25
+            if kill -0 $P 2>/dev/null; then echo "RUNNING after 25 s"; else wait $P; echo "EXITED with code $?"; fi
+            tail -60 direct.log
+            curl -s -m 2 http://127.0.0.1:8765/api/health; echo
+            pkill -f StreamingDeviceFleetController; sleep 3
+            echo "--- 2) opened like a double-click in Finder, 25 s:"
+            open "$APP"; sleep 25
+            pgrep -fl StreamingDeviceFleetController || echo "NOT RUNNING"
+            curl -s -m 2 http://127.0.0.1:8765/api/health; echo
+            echo "--- app log:"; tail -15 "$HOME/Library/Application Support/AppleTVFleetController/logs/"*.log 2>/dev/null
+            echo "--- crash reports:"
+            for f in "$HOME/Library/Logs/DiagnosticReports/"*Streaming*; do [ -f "$f" ] && { echo "== $f"; head -80 "$f"; }; done
+            echo "--- system log (kills / policy, last 2 min):"
+            log show --last 2m --style compact --predicate '(eventMessage CONTAINS[c] "StreamingDeviceFleet") AND (eventMessage CONTAINS[c] "kill" OR eventMessage CONTAINS[c] "denied" OR eventMessage CONTAINS[c] "crash" OR eventMessage CONTAINS[c] "invalid" OR eventMessage CONTAINS[c] "error")' 2>/dev/null | tail -30
           done
-          echo "version now running: ${NEW:-NONE}"
-          ls -la /Applications | grep -i fleet || true
-          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Contents/Info.plist" || true
-          pgrep -fl StreamingDeviceFleetController || echo "NOT RUNNING"
-          echo "--- installed app signature after update:"; codesign --verify --deep --strict --verbose=2 "$APP" 2>&1 | tail -3 || true
-          echo "--- app log:"; tail -40 "$HOME/Library/Application Support/AppleTVFleetController/logs/"*.log 2>/dev/null || true
-          echo "--- update staging folder:"; ls -la "$TMPDIR/SDFC-update" "$TMPDIR/SDFC-update/unpacked" 2>/dev/null || true
-          echo "--- crash reports:"; ls -la "$HOME/Library/Logs/DiagnosticReports/" 2>/dev/null | grep -i -E "fleet|streaming" || echo none
-          for f in "$HOME/Library/Logs/DiagnosticReports/"*Streaming*; do [ -f "$f" ] && head -50 "$f"; done 2>/dev/null
-          echo "--- system log about the app (last 5 min):"
-          log show --last 5m --style compact --predicate 'eventMessage CONTAINS[c] "StreamingDeviceFleet" OR eventMessage CONTAINS[c] "fleetcontroller"' 2>/dev/null | tail -40 || true
-          [ -n "$NEW" ] || exit 1
-
-      - name: Fresh 0.17.0 opened the way Finder does (after removing the download tag)
-        if: always()
-        run: |
-          pkill -f StreamingDeviceFleetController || true; sleep 2
-          rm -rf "$APP"
-          MNT=$(hdiutil attach -nobrowse -readonly dl0.17.0/*.dmg | tail -1 | awk -F'\t' '{print $NF}')
-          cp -R "$MNT/Streaming Device Fleet Controller.app" /Applications/
-          hdiutil detach "$MNT" -quiet
-          xattr -dr com.apple.quarantine "$APP" 2>/dev/null || true
-          open "$APP"
-          OK=""
-          for i in $(seq 1 60); do curl -s -m 2 http://127.0.0.1:8765/api/health > h.json && OK=1 && break; sleep 1; done
-          cat h.json || true; echo
-          pgrep -fl StreamingDeviceFleetController || echo "NOT RUNNING"
-          echo "--- crash reports:"; ls -la "$HOME/Library/Logs/DiagnosticReports/" 2>/dev/null | grep -i -E "fleet|streaming" || echo none
-          for f in "$HOME/Library/Logs/DiagnosticReports/"*Streaming*; do [ -f "$f" ] && head -60 "$f"; done 2>/dev/null || true
-          echo "--- app log:"; tail -40 "$HOME/Library/Application Support/AppleTVFleetController/logs/"*.log 2>/dev/null || true
-          [ -n "$OK" ]
