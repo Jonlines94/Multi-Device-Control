@@ -17,11 +17,28 @@ function renderSlot() {
   const slot = document.getElementById('update-slot');
   if (!slot) return;
   clear(slot);
-  if (!info || !info.available || installing) { slot.classList.add('hidden'); return; }
+  if (!info || installing) { slot.classList.add('hidden'); return; }
   slot.classList.remove('hidden');
-  slot.append(h('button', { class: 'update-pill', type: 'button', title: `Version ${info.latest} is available`, onclick: showUpdateDialog },
-    h('span', { class: 'dot', style: { background: 'var(--accent)' } }),
-    h('span', null, h('b', { text: 'Update available' }), h('small', { text: ` v${info.latest}` }))));
+  if (info.available) {
+    slot.append(h('button', { class: 'update-pill', type: 'button', title: `Version ${info.latest} is available`, onclick: showUpdateDialog },
+      h('span', { class: 'dot', style: { background: 'var(--accent)' } }),
+      h('span', null, h('b', { text: 'Update available' }), h('small', { text: ` v${info.latest}` }))));
+    return;
+  }
+  // 0.17.3: always visible - check now, without going to About
+  slot.append(h('button', { class: 'update-pill quiet', type: 'button', disabled: !info.enabled,
+    title: info.checked_at ? `Last checked ${timeAgo(info.checked_at)}` : 'Not checked yet',
+    onclick: (e) => busy(e.currentTarget, checkNow) },
+    h('span', null, h('b', { text: 'Check for updates' }), h('small', { text: ` v${info.current}` }))));
+}
+
+export async function checkNow() {
+  try { info = await api.post('/update/check'); } catch (err) { toast(err.message || 'Could not check for updates', 'error'); return; }
+  renderSlot();
+  listeners.forEach((fn) => { try { fn(info); } catch (e) { console.error(e); } });
+  if (info.available) showUpdateDialog();
+  else if (info.state === 'UP_TO_DATE') toast(`You have the latest version (${info.current})`, 'success');
+  else if (info.message) toast(info.message, info.state === 'ERROR' ? 'error' : 'info', 6000);
 }
 
 export function showUpdateDialog() {
@@ -93,11 +110,7 @@ export function updatesPanel() {
         info.checked_at ? h('span', { class: 'faint', text: `checked ${timeAgo(info.checked_at)}` }) : null),
       h('div', { class: 'update-actions' },
         h('button', { class: 'btn', type: 'button', text: 'Check for updates', disabled: !info.enabled,
-          onclick: (e) => busy(e.currentTarget, async () => {
-            try { info = await api.post('/update/check'); } catch (err) { toast(err.message, 'error'); }
-            renderSlot(); draw();
-            if (info && !info.available && info.state === 'UP_TO_DATE') toast('You have the latest version', 'success');
-          }) }),
+          onclick: (e) => busy(e.currentTarget, async () => { await checkNow(); draw(); }) }),
         info.available ? h('button', { class: 'btn primary', type: 'button', text: info.can_install ? 'Install update' : "What's new", onclick: showUpdateDialog }) : null),
       info.can_install ? null : h('div', { class: 'faint', style: { fontSize: '12px', marginTop: '6px' }, text: info.install_hint || '' }));
   };

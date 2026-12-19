@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.17.3 - Check for updates from the sidebar
+* A **Check for updates** button (with the version you are on) is now always in the sidebar, above the status
+  line. It checks at once: if a new version exists the update window opens, otherwise it says you are up to date.
+  When an update is known it becomes "Update available", as before. About -> Check for updates does the same.
+
 ## 0.17.2 - Pair every Apple TV; correct tvOS versions
 * **Every identified Apple TV now offers Add & pair.** "No companion service" meant only that the scan did not see
   the Companion port (many probes at once over busy Wi-Fi / through firewalls get dropped). It is now shown as
