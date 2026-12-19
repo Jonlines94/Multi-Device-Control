@@ -132,13 +132,17 @@ def test_default_is_auto_and_native_sources_are_honest(env):
     r = env.client.get(f"{S}/{a['id']}").json()
     assert r["source"]["mode"] == "AUTO" and r["capabilities"]["mode"] == "METADATA_ONLY"
     assert "NOT PROVEN" in r["capabilities"]["reason"]
-    assert r["modes"] == ["AUTO", "APPLE_NATIVE", "GOOGLE_NATIVE", "NETWORK_VIDEO", "EXTERNAL_AV", "NONE"]
+    assert r["modes"] == ["AUTO", "APPLE_NATIVE", "MAC_AIRPLAY", "GOOGLE_NATIVE", "NETWORK_VIDEO", "EXTERNAL_AV", "NONE"]
     assert env.client.put(f"{S}/{a['id']}", json={"mode": "NONE"}).status_code == 200
     assert env.client.get(f"{S}/{a['id']}").json()["capabilities"]["reason"] == "SCREEN SOURCE: NONE"
     # Apple native is opt-in and says what it needs; it never claims a picture it cannot deliver
     assert env.client.put(f"{S}/{a['id']}", json={"mode": "APPLE_NATIVE"}).status_code == 200
     c = env.client.get(f"{S}/{a['id']}").json()["capabilities"]
     assert c["source"] == "appletv" and (c["mode"] == "UNAVAILABLE" and "PYMOBILEDEVICE3" in c["reason"] or c["reason"] == "UNVERIFIED ON HARDWARE")
+    # 0.17.0 the QuickTime method: Mac app only; elsewhere it says so instead of promising a picture
+    assert env.client.put(f"{S}/{a['id']}", json={"mode": "MAC_AIRPLAY"}).status_code == 200
+    c = env.client.get(f"{S}/{a['id']}").json()["capabilities"]
+    assert c["source"] == "mac_airplay" and (c["mode"] == "LIVE_STREAM" or "MAC" in c["reason"])
     assert env.client.put(f"{S}/{a['id']}", json={"mode": "GOOGLE_NATIVE"}).status_code == 200
     assert env.client.get(f"{S}/{a['id']}").json()["capabilities"]["mode"] == "METADATA_ONLY"   # Apple device: AUTO route
     assert env.client.put(f"{S}/{a['id']}", json={"mode": "BOGUS"}).status_code == 422
