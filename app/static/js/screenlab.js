@@ -8,7 +8,7 @@ import { state } from './state.js';
 // what the physical device is showing. Nothing here generates or substitutes a picture.
 const L = { id: null, data: null, runs: [], busy: false, root: null, shown: null };
 
-const MODE_LABEL = { AUTO: 'Auto', APPLE_NATIVE: 'Apple native', GOOGLE_NATIVE: 'Google native', NETWORK_VIDEO: 'Network video', EXTERNAL_AV: 'External AV', NONE: 'None' };
+const MODE_LABEL = { AUTO: 'Auto', APPLE_NATIVE: 'Apple native', MAC_AIRPLAY: 'Mac AirPlay (QuickTime method)', GOOGLE_NATIVE: 'Google native', NETWORK_VIDEO: 'Network video', EXTERNAL_AV: 'External AV', NONE: 'None' };
 const STATUS_CLASS = { PASS: 'ok', FRAME_RECEIVED: 'info', FAIL: 'bad', FAIL_NOT_MATCHING: 'bad', NOT_SUPPORTED: 'warn', UNAVAILABLE: 'warn', INFO: 'info', NEEDS_SETUP: 'warn' };
 const NETWORK = ['NETWORK_VIDEO', 'EXTERNAL_AV'];
 

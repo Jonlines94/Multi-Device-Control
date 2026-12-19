@@ -45,6 +45,10 @@ METHODS: List[Dict[str, Any]] = [
     {"id": "apple.dvt", "platform": "APPLE_TV", "label": "DVT screenshot channel", "rank": "C",
      "connection": "RemotePairing tunnel -> instruments dtservicehub screenshot", "pairing": "PIN shown by the Apple TV",
      "permission": "elevated process; may need a developer disk image; pymobiledevice3 installed separately", "frame": True},
+    {"id": "apple.mac_airplay", "platform": "APPLE_TV", "label": "Mac AirPlay screen (the QuickTime method)", "rank": "B",
+     "connection": "AirPlay screen source on this Mac (same as QuickTime Player > New Movie Recording)",
+     "pairing": "AirPlay code shown by the Apple TV (first time only)",
+     "permission": "Mac only; Camera permission for this app (asked once)", "frame": True},
     {"id": "google.remote_v2", "platform": "ANDROID_TV", "label": "Android TV Remote v2 screenshot message", "rank": "A",
      "connection": "TLS 6466 / 6467", "pairing": "normal pairing", "permission": "none", "frame": False},
     {"id": "google.ports", "platform": "ANDROID_TV", "label": "Open local service ports", "rank": "-",
@@ -194,6 +198,39 @@ class Lab:
                     if seen_all else "Multicast Bonjour saw no Apple services at all from this PC, so the Apple TV is probably on a different "
                     "subnet. That does not mean it is unreachable: use the direct (unicast) query method."),
                    services=found)
+
+    def _apple_mac_airplay(self, device, res, opts) -> None:
+        from app.services import mac_airplay as ma
+        ok, why = ma.available()
+        if not ok:
+            res.update(status="INFO", detail=why)
+            return
+        try:
+            sources = ma.list_sources(wait=float(opts.get("wait", 8)))
+        except ma.AirPlayError as exc:
+            raise nv.SourceError(str(exc)) from exc
+        res["sources"] = [{"name": s.get("name"), "model": s.get("model"), "apple_tv_like": s.get("apple_tv_like")}
+                          for s in sources]
+        src = ma.match_source(sources, device)
+        if src is None:
+            seen = ", ".join(s.get("name", "?") for s in sources) or "none"
+            raise nv.SourceError(
+                f"THIS APPLE TV IS NOT LISTED AS A VIDEO SOURCE ON THIS MAC (SOURCES SEEN: {seen}). Check it is on and on the "
+                "same network as this Mac, and that it appears in QuickTime Player > File > New Movie Recording.")
+        t0 = time.time()
+        try:
+            stats, jpeg = ma.capture_sample(src["id"], seconds=float(opts.get("seconds", 3)))
+        except ma.AirPlayError as exc:
+            raise nv.SourceError(str(exc)) from exc
+        if not jpeg:
+            raise nv.SourceError("THE SOURCE OPENED BUT NO PICTURE WAS SAVED")
+        self._set_frame(res, jpeg, t0)
+        res["first_frame_ms"] = stats.get("first_frame_ms")
+        res["latency_ms"] = stats.get("first_frame_ms")
+        res["fps"] = round(float(stats.get("fps") or 0), 1)
+        res["detail"] += (f" Source: '{src.get('name')}'"
+                          + (" (the only Apple TV listed - check it is the right one)" if src.get("matched_by") == "only_apple_tv" else "")
+                          + f". {stats.get('frames', 0)} frames in {opts.get('seconds', 3)} s.")
 
     def _run_async(self, coro):
         return asyncio.run(coro)

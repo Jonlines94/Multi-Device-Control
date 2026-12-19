@@ -330,6 +330,34 @@ class AppleTVScreenSource(FrameSource):
                                         lambda: max(0.2, min(float(_cfg(self.device).get("fps") or 1.0), 2.0)))
 
 
+class MacAirPlayScreenSource(FrameSource):
+    """The QuickTime method (0.17.0): the Mac's AirPlay screen source for an Apple TV, through the bundled
+    atv-capture helper. Mac app only. Live JPEG frames; protected video arrives black (expected)."""
+
+    name = "mac_airplay"
+
+    def get_capabilities(self) -> ScreenCapabilities:
+        from app.services import mac_airplay
+        ok, why = mac_airplay.available()
+        if not ok:
+            return ScreenCapabilities(mode=SourceMode.UNAVAILABLE, source=self.name, reason=why)
+        return ScreenCapabilities(mode=SourceMode.LIVE_STREAM, live_stream=True, source=self.name,
+                                  reason="MAC AIRPLAY SCREEN (QUICKTIME METHOD)")
+
+    def _run(self) -> None:
+        from app.services import mac_airplay as ma
+        cfg = _cfg(self.device)
+        fps = max(1.0, min(float(cfg.get("fps") or (12 if self._quality != StreamQuality.TILE else 4)), 30.0))
+        width = 1920 if self._quality != StreamQuality.TILE else 640
+        try:
+            src = ma.match_source(ma.list_sources(wait=8), self.device)
+            if src is None:
+                raise nv.SourceError("THIS APPLE TV IS NOT LISTED AS A VIDEO SOURCE ON THIS MAC")
+            ma.stream(src["id"], fps, width, self._publish, self._stop)
+        except ma.AirPlayError as exc:
+            raise nv.SourceError(str(exc)) from exc
+
+
 class GoogleTVScreenSource(MetadataScreenSource):
     """Google TV native capture: NO route compatible with the product rules (no ADB / Developer Mode / Cast) was
     found. Remote v2 has no image message; MediaProjection needs a helper app and a consent dialog that is
@@ -381,6 +409,12 @@ def source_for_device(device: Dict[str, Any]) -> BaseScreenSource:
         src.REASON = "SCREEN SOURCE: NONE"
         return src
     factory = _FACTORIES.get(device.get("provider") or APPLE_TV)
+    if mode == "MAC_AIRPLAY":
+        if (device.get("provider") or APPLE_TV) != APPLE_TV:
+            src = MetadataScreenSource(device)
+            src.REASON = "THE QUICKTIME METHOD IS FOR APPLE TV DEVICES ONLY"
+            return src
+        return MacAirPlayScreenSource(device)
     if mode == "APPLE_NATIVE":
         if (device.get("provider") or APPLE_TV) != APPLE_TV:
             src = MetadataScreenSource(device)

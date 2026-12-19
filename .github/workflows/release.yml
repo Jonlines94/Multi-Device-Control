@@ -132,6 +132,14 @@ jobs:
           python -c "import platform; print('building on', platform.machine())"
       - name: Keychain vault round trip on a real Mac
         run: python -m pytest -q tests/test_mac0160.py
+      - name: Build the native capture helper (the QuickTime method)
+        run: |
+          mkdir -p packaging/mac/build
+          swiftc -O -swift-version 5 -target ${{ matrix.arch }}-apple-macos12.0 \
+            -framework AVFoundation -framework CoreMediaIO -framework CoreImage \
+            packaging/mac/atvcapture/main.swift -o packaging/mac/build/atv-capture
+          file packaging/mac/build/atv-capture
+          packaging/mac/build/atv-capture list --wait 1
       - name: Build the .app
         run: pyinstaller --noconfirm --clean packaging/fleet_controller.spec
       - name: Smoke test - the built app must start its engine
@@ -144,6 +152,8 @@ jobs:
           file "$APP/Contents/MacOS/StreamingDeviceFleetController"
           /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Contents/Info.plist"
           /usr/libexec/PlistBuddy -c "Print :NSLocalNetworkUsageDescription" "$APP/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :NSCameraUsageDescription" "$APP/Contents/Info.plist"
+          H=$(find "$APP" -name atv-capture -type f | head -1); test -n "$H" && echo "helper: $H" && "$H" list --wait 1
       - name: Pack .dmg (first install) and .zip (in-app updates)
         run: |
           V="${{ needs.check.outputs.version }}"; A="${{ matrix.arch }}"

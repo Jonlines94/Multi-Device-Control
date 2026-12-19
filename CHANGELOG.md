@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.17.0 - The QuickTime method (Mac)
+* NEW **Mac AirPlay screen** - the same Apple TV screen source QuickTime Player uses (File > New Movie Recording),
+  built into the Mac app through a small native helper (`packaging/mac/atvcapture`, compiled for each chip):
+  * Screen Capture Lab: new method **"Mac AirPlay screen (the QuickTime method)"** finds this Apple TV by its name,
+    captures for 3 seconds and reports first-picture time, resolution and frames per second, with the picture.
+  * Screen source mode **"Mac AirPlay (QuickTime method)"**: live pictures on the device view and the Screen Wall
+    (about 4 fps on wall tiles, up to 12 fps when one device is open).
+* Needs: the Mac app, the Apple TV on the same network as the Mac, **Camera** permission for the app (macOS treats
+  the Apple TV screen as a camera; asked once) and possibly the AirPlay code shown on the TV the first time.
+* Protected video (Netflix, Apple TV app films...) shows black - Apple's protection, expected.
+* If the Apple TV is not listed, the Lab says which sources the Mac can see.
+* Tests: `tests/test_mac_airplay0170.py` (with a stand-in helper); the release pipeline compiles and runs the real
+  helper on both Mac chips.
+
 ## 0.16.1 - Clearer Screen Capture Lab message
 * The Apple native capture methods in Screen Capture Lab now say plainly that they are not built into the controller
   and point to the separate Apple TV Screen Test tool, instead of showing Windows developer install commands.

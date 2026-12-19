@@ -44,6 +44,13 @@ if MAC:
     hiddenimports += ["webview.platforms.cocoa", "objc", "AppKit", "Foundation", "WebKit", "Quartz", "Security",
                       "UniformTypeIdentifiers"]
 datas += collect_data_files("certifi")
+if MAC:
+    # 0.17.0: the native "QuickTime method" helper (compiled by the release workflow with swiftc)
+    helper = ROOT / "packaging" / "mac" / "build" / "atv-capture"
+    if helper.is_file():
+        binaries += [(str(helper), ".")]
+    else:
+        print("WARNING: packaging/mac/build/atv-capture not built - the Mac AirPlay screen method will be missing")
 
 a = Analysis(
     [str(ROOT / "packaging" / "entry.py")],
@@ -93,6 +100,11 @@ if MAC:
             "NSLocalNetworkUsageDescription": "The Fleet Controller finds and controls the Apple TVs and Google TVs "
                                               "on your network.",
             "NSBonjourServices": bonjour,
+            # the QuickTime method: macOS treats an Apple TV screen source as a camera/microphone
+            "NSCameraUsageDescription": "Shows the Apple TV's screen (the same AirPlay screen source QuickTime "
+                                        "Player uses).",
+            "NSMicrophoneUsageDescription": "The Apple TV's screen source carries sound; the controller does not "
+                                            "record it.",
             "NSAppTransportSecurity": {"NSAllowsLocalNetworking": True},
         },
     )
