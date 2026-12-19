@@ -548,12 +548,17 @@ def _allow_screen_capture_devices() -> str:
 
 
 def _capture_devices() -> list[str]:
-    import AVFoundation as AVF  # pyobjc
+    """List video sources through the Objective-C runtime directly (no CoreMedia bindings needed)."""
+    import ctypes
 
+    import objc  # pyobjc-core
+
+    ctypes.CDLL("/System/Library/Frameworks/AVFoundation.framework/AVFoundation")
+    device_class = objc.lookUpClass("AVCaptureDevice")
     names = []
-    for media in (AVF.AVMediaTypeVideo, AVF.AVMediaTypeMuxed):
+    for media in ("vide", "muxx"):            # AVMediaTypeVideo, AVMediaTypeMuxed
         try:
-            for d in AVF.AVCaptureDevice.devicesWithMediaType_(media) or []:
+            for d in device_class.devicesWithMediaType_(media) or []:
                 n = f"{d.localizedName()}  [{d.modelID() or '?'}]"
                 if n not in names:
                     names.append(n)
@@ -643,7 +648,7 @@ def selftest(result_file: Optional[str]) -> int:
         import pymobiledevice3.services.mobile_image_mounter  # noqa: F401
         import tkinter  # noqa: F401
         if sys.platform == "darwin":
-            import AVFoundation  # noqa: F401  (Step 5: video sources)
+            import objc  # noqa: F401  (Step 5: video sources)
             lines.append(f"mac video sources listable: {len(_capture_devices())}")
         from pymobiledevice3.bonjour import browse_remotepairing_manual_pairing
         from pymobiledevice3.pair_records import iter_remote_paired_identifiers

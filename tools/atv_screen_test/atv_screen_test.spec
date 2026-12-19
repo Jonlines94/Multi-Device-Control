@@ -24,7 +24,7 @@ for pkg in ("pymobiledevice3", "pmd_pytcp", "pytun_pmd3", "developer_disk_image"
 datas += copy_metadata("pymobiledevice3", recursive=True)
 datas += [(str(ROOT / "app" / "static" / "brand" / "lines-dev.ico"), ".")]
 if MAC:
-    hidden += ["AVFoundation", "CoreMedia", "objc", "Foundation"]
+    hidden += ["objc"]
 
 a = Analysis([str(HERE / "atv_screen_test.py")], pathex=[str(HERE)], binaries=binaries, datas=datas,
              hiddenimports=hidden, excludes=["pytest", "IPython", "matplotlib"], noarchive=False)
