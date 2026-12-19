@@ -48,6 +48,7 @@ jobs:
           pgrep -fl StreamingDeviceFleetController || echo "NOT RUNNING"
 
       - name: Update to the latest release through the app's own updater
+        shell: bash {0}
         run: |
           H='X-ATVFC-Request: 1'
           curl -s -m 60 -X POST -H "$H" http://127.0.0.1:8765/api/update/check; echo
@@ -55,7 +56,7 @@ jobs:
           echo "waiting for the old version to quit and the new one to start..."
           NEW=""
           for i in $(seq 1 120); do
-            V=$(curl -s -m 2 http://127.0.0.1:8765/api/health | python3 -c "import sys,json;print(json.load(sys.stdin).get('version',''))" 2>/dev/null)
+            V=$( (curl -s -m 2 http://127.0.0.1:8765/api/health | python3 -c "import sys,json;print(json.load(sys.stdin).get('version',''))") 2>/dev/null || true)
             if [ -n "$V" ] && [ "$V" != "0.16.0" ]; then NEW="$V"; break; fi
             sleep 1
           done
@@ -65,10 +66,12 @@ jobs:
           pgrep -fl StreamingDeviceFleetController || echo "NOT RUNNING"
           echo "--- installed app signature after update:"; codesign --verify --deep --strict --verbose=2 "$APP" 2>&1 | tail -3 || true
           echo "--- app log:"; tail -40 "$HOME/Library/Application Support/AppleTVFleetController/logs/"*.log 2>/dev/null || true
+          echo "--- update staging folder:"; ls -la "$TMPDIR/SDFC-update" "$TMPDIR/SDFC-update/unpacked" 2>/dev/null || true
           echo "--- crash reports:"; ls -la "$HOME/Library/Logs/DiagnosticReports/" 2>/dev/null | grep -i -E "fleet|streaming" || echo none
+          for f in "$HOME/Library/Logs/DiagnosticReports/"*Streaming*; do [ -f "$f" ] && head -50 "$f"; done 2>/dev/null
           echo "--- system log about the app (last 5 min):"
           log show --last 5m --style compact --predicate 'eventMessage CONTAINS[c] "StreamingDeviceFleet" OR eventMessage CONTAINS[c] "fleetcontroller"' 2>/dev/null | tail -40 || true
-          [ -n "$NEW" ]
+          [ -n "$NEW" ] || exit 1
 
       - name: Fresh 0.17.0 opened the way Finder does (after removing the download tag)
         if: always()
