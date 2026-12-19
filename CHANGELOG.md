@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.17.1 - Opening reliably
+* If an older copy of the program is still running (for example left behind by an interrupted update), a newer copy
+  now asks it to close and takes over, instead of showing "already running" and closing. If the same version is
+  already open, the message says where to look for its window.
+* After an update restart the program keeps its usual internal address on Mac (a port the old copy has just
+  released counts as free), so saved views are kept.
+* Checked on macOS Tahoe 26.7 (Intel and Apple Silicon) by the build machines: 0.17 opens by double-click and from
+  Terminal.
+
 ## 0.17.0 - The QuickTime method (Mac)
 * NEW **Mac AirPlay screen** - the same Apple TV screen source QuickTime Player uses (File > New Movie Recording),
   built into the Mac app through a small native helper (`packaging/mac/atvcapture`, compiled for each chip):

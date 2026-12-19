@@ -43,7 +43,7 @@ CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' 
 
 
 # URL prefixes that stay available while the database needs attention (recovery mode)
-RECOVERY_ALLOWED = ("/api/health", "/api/database", "/api/snapshots", "/api/backups", "/api/support-bundle",
+RECOVERY_ALLOWED = ("/api/health", "/api/app/quit", "/api/database", "/api/snapshots", "/api/backups", "/api/support-bundle",
                     "/api/system", "/api/update")
 
 

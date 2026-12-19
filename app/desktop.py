@@ -61,6 +61,15 @@ def _health(port: int) -> dict | None:
         return None
 
 
+def _ask_to_quit(port: int) -> None:
+    try:
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/api/app/quit", data=b"{}", method="POST",
+                                     headers={"X-ATVFC-Request": "1", "Content-Type": "application/json"})
+        urllib.request.urlopen(req, timeout=3).read()
+    except Exception:  # noqa: BLE001 - an old copy without this endpoint: fall back to another port
+        pass
+
+
 def _port_free(port: int) -> bool:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         if sys.platform != "win32":
@@ -128,10 +137,23 @@ def main(argv: list[str] | None = None) -> int:
     # Engine port: the usual one if it is free (keeps saved views), any free one otherwise. Local only.
     port = config.PORT
     if not _port_free(port):
-        if _health(port) and not args.headless_check:
-            message(f"{PRODUCT} is already running.", error=False)
-            return 0
-        port = _any_free_port()
+        running = _health(port)
+        if running and not args.headless_check:
+            if running.get("version") and running.get("version") != config.PROJECT_VERSION:
+                # 0.17.1: an OLDER (or different) copy is still running, e.g. left behind by an interrupted update.
+                # Ask it to close and take over, instead of quietly giving up.
+                log.info("version %s is still running - asking it to close", running.get("version"))
+                _ask_to_quit(port)
+                for _ in range(40):
+                    if _port_free(port):
+                        break
+                    time.sleep(0.25)
+            else:
+                message(f"{PRODUCT} is already open. Look for its window (it may be behind other windows), or "
+                        "quit it and open it again.", error=False)
+                return 0
+        if not _port_free(port):
+            port = _any_free_port()
 
     from app.main import create_app
 

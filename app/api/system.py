@@ -31,6 +31,18 @@ async def health():
     return {"ok": True, "app": config.PRODUCT_SLUG, "version": config.PROJECT_VERSION}
 
 
+@router.post("/app/quit")
+async def app_quit():
+    """0.17.1: lets a NEWER copy of the program, started on this computer, close an older one that is still running
+    (e.g. left behind by an interrupted update) so it can take over. Local only: the engine listens on 127.0.0.1
+    and every POST needs the app's request header."""
+    import os
+    import threading
+    console.add("Closing: a newer copy of the program asked to take over.", "info")
+    threading.Timer(0.5, lambda: os._exit(0)).start()
+    return {"ok": True, "closing": True, "version": config.PROJECT_VERSION}
+
+
 @router.get("/status")
 async def status(request: Request):
     db = db_of(request)
