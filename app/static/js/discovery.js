@@ -174,7 +174,7 @@ export const discoveryPage = {
   candRow(c) {
     const [color, label] = candidateStatus(c);
     const droid = c.provider === 'ANDROID_TV';
-    const canPair = droid ? !!(c.identifier || c.identity_pending) : (c.companion_available || (c.companion_candidates || []).length);
+    const canPair = droid ? !!(c.identifier || c.identity_pending) : !!(c.companion_available || (c.companion_candidates || []).length || c.identifier);   // 0.17.2: pairing searches for the port itself
     return h('tr', { dataset: { ip: c.ip }, title: (c.notes || []).join(' ') },
       h('td', { class: 'sel' }, h('label', { class: 'check' }, h('input', { type: 'checkbox', 'aria-label': `Select ${c.name || c.ip}`,
         onchange: (e) => { if (e.target.checked) this.picked.add(c.ip); else this.picked.delete(c.ip); this.renderList(); } }))),

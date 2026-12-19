@@ -15,7 +15,7 @@ import { renderScanSummary, openTestIp, reasonText } from './discdiag.js';
 const READY = {
   READY: ['green', 'Ready'],
   NEEDS_PAIRING: ['amber', 'Needs pairing'],
-  NO_COMPANION: ['grey', 'No companion service'],
+  NO_COMPANION: ['amber', 'Port not seen - pair to check'],
   CHECK: ['grey', 'Check device'],
 };
 

@@ -67,6 +67,9 @@ def candidate_from_desc(desc: Dict[str, Any], method: str) -> Dict[str, Any]:
     notes: List[str] = []
     if method == "ip-probe":
         notes.append("Identified over HTTP (no mDNS answer). Services are found while pairing.")
+    if ready == "NO_COMPANION":
+        notes.append("The Companion port was not seen during the scan (busy network or firewall). "
+                     "Add & pair searches for it again on this Apple TV.")
     if candidates and not any(s["protocol"] == "Companion" for s in desc["services"]):
         notes.append("Companion port not advertised; open candidates: "
                      + ", ".join(str(p) for p in candidates))

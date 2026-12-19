@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.17.2 - Pair every Apple TV; correct tvOS versions
+* **Every identified Apple TV now offers Add & pair.** "No companion service" meant only that the scan did not see
+  the Companion port (many probes at once over busy Wi-Fi / through firewalls get dropped). It is now shown as
+  "Port not seen - pair to check", and pairing searches for the port again on that one Apple TV: a quick look, a
+  slower second look, then a wider port range.
+* The scan itself retries the Companion port search slowly when the quick search finds nothing.
+* **tvOS versions corrected**: pyatv guessed unknown builds as "build - 4", which broke when Apple renumbered
+  tvOS 18 -> 26. Builds 23x now show tvOS 26.x and 24x tvOS 27.x (previously "19.x" / "20.x").
+* Tests: `tests/test_onboarding0172.py`.
+
 ## 0.17.1 - Opening reliably
 * If an older copy of the program is still running (for example left behind by an interrupted update), a newer copy
   now asks it to close and takes over, instead of showing "already running" and closing. If the same version is

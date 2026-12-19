@@ -27,6 +27,7 @@ Credentials:
 from __future__ import annotations
 
 import asyncio
+import re
 import contextlib
 import inspect
 import ipaddress
@@ -194,6 +195,15 @@ def service_row(svc: Any) -> dict:
     }
 
 
+
+def tvos_version(version: Optional[str], build: Optional[str]) -> Optional[str]:
+    """tvOS version for display. pyatv guesses unknown builds as "build number - 4" (17A -> 13.x), which broke when
+    Apple renumbered from tvOS 18 to tvOS 26 (2025): builds 23x are tvOS 26 and 24x tvOS 27, not "19.x" / "20.x"."""
+    m = re.match(r"^(\d+)[A-Z]", build or "")
+    if m and int(m.group(1)) >= 23 and (not version or version.endswith(".x")):
+        return f"{int(m.group(1)) + 3}.x"
+    return version
+
 def describe_config(conf: Any) -> dict:
     """Plain-dict description of a scanned device. Never contains credentials."""
     di = conf.device_info
@@ -207,7 +217,7 @@ def describe_config(conf: Any) -> dict:
         "model_str": di.model_str if di else None,
         "raw_model": di.raw_model if di else None,
         "os": di.operating_system.name if di else None,
-        "version": di.version if di else None,
+        "version": tvos_version(di.version if di else None, di.build_number if di else None),
         "build": di.build_number if di else None,
         "mac": di.mac if di else None,
         "services": [service_row(s) for s in conf.services],
@@ -630,6 +640,14 @@ class AppleTVDevice(BaseStreamingDevice):
         with self._stage("discovery"):
             ports = await network.open_ports(self.ip, network.COMPANION_PORT_RANGE,
                                              timeout=self.manager.net_timeout)
+            if not [p for p in ports if p not in exclude]:
+                # 0.17.2: slower second look, then a wider range (Companion is a dynamic port)
+                slow = max(self.manager.net_timeout * 3, 2.0)
+                self._ev(f"No Companion port seen quickly on {self.ip} - searching again more slowly", "info")
+                ports = await network.open_ports(self.ip, network.COMPANION_PORT_RANGE, timeout=slow, concurrency=8)
+                if not [p for p in ports if p not in exclude]:
+                    ports = await network.open_ports(self.ip, network.COMPANION_PORT_WIDE, timeout=slow,
+                                                     concurrency=32)
         self.companion_candidates = ports
         return [p for p in ports if p not in exclude]
 
@@ -1442,6 +1460,10 @@ class AppleTVManager:
         known = next((s["port"] for s in cache.get("services", [])
                       if s.get("protocol") == Protocol.Companion.name), None)
         ports = await network.open_ports(ip, network.COMPANION_PORT_RANGE, self.net_timeout)
+        if not ports and not known:
+            # 0.17.2: a big scan sends many probes at once and busy Wi-Fi / firewalls drop some; ask again slowly
+            ports = await network.open_ports(ip, network.COMPANION_PORT_RANGE, max(self.net_timeout * 3, 2.0),
+                                             concurrency=8)
         if known and known not in ports:
             ports = [known] + ports
         desc["companion_candidates"] = ports

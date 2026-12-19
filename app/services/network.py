@@ -37,6 +37,7 @@ AIRPLAY_PORT = 7000
 # Ports that tvOS typically uses for Companion are dynamic; the range below is only used
 # to *find which port answers*, never assumed (the advertised port is always preferred).
 COMPANION_PORT_RANGE = range(49152, 49216)
+COMPANION_PORT_WIDE = range(49152, 49664)   # 0.17.2: last-resort search while pairing
 MAX_INFO_BYTES = 512 * 1024
 
 UNREACHABLE_ERRNOS = {
