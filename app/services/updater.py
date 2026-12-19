@@ -9,9 +9,12 @@ How it works
 * "Install update" downloads the installer to the temp folder, VERIFIES the SHA-256 (a missing or wrong checksum
   is refused - nothing is run), starts it silently (``/VERYSILENT /RELAUNCH``) and then stops this app so the
   installer can replace the files. The installer starts the new version when it is done.
-* Data and pairings live in ``%LOCALAPPDATA%\\AppleTVFleetController`` and are never touched by an update.
+* Data and pairings live in ``%LOCALAPPDATA%\\AppleTVFleetController`` (Windows) or
+  ``~/Library/Application Support/AppleTVFleetController`` (Mac) and are never touched by an update.
+* Mac (0.16.0): the release carries ``...-macos-arm64-<v>.zip`` and ``...-macos-x86_64-<v>.zip`` (+ ``.sha256``);
+  the app picks the one for its chip, unpacks it, quits, swaps the .app and opens the new version.
 
-Only a packaged (PyInstaller) build on Windows can install. A source install can still CHECK, and is told to
+Only a packaged (PyInstaller) build on Windows or macOS can install. A source install can still CHECK, and is told to
 update with ``git pull``. Turn update checks off with ``ATVFC_UPDATES=0``.
 """
 from __future__ import annotations
@@ -57,7 +60,21 @@ def is_newer(candidate: str, current: str) -> bool:
 
 
 def can_install() -> bool:
-    return config.FROZEN and sys.platform == "win32"
+    return config.FROZEN and sys.platform in ("win32", "darwin")
+
+
+def mac_arch() -> str:
+    """The Mac build that matches this Mac's chip: 'arm64' (Apple Silicon) or 'x86_64' (Intel)."""
+    import platform
+    return "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x86_64"
+
+
+def asset_pattern(plat: Optional[str] = None) -> "re.Pattern[str]":
+    """Which release file is the update for this computer (0.16.0: Windows installer or Mac zip)."""
+    plat = plat or sys.platform
+    if plat == "darwin":
+        return re.compile(rf"macos-{mac_arch()}.*\.zip$", re.IGNORECASE)
+    return INSTALLER_RE
 
 
 class Updater:
@@ -91,7 +108,7 @@ class Updater:
             "progress": round(self.progress, 3),
             "can_install": can_install(),
             "install_hint": None if can_install() else
-            "This is a source install. Update it with 'git pull' (the installed EXE updates itself).",
+            "This is a source install. Update it with 'git pull' (the installed app updates itself).",
         }
 
     # ------------------------------------------------------------------ check
@@ -133,7 +150,8 @@ class Updater:
         if parse_version(version) is None:
             return None
         assets = data.get("assets") or []
-        exe = next((a for a in assets if INSTALLER_RE.search(a.get("name", ""))), None)
+        pattern = asset_pattern()
+        exe = next((a for a in assets if pattern.search(a.get("name", ""))), None)
         sha = next((a for a in assets if exe and a.get("name", "").lower() == exe["name"].lower() + ".sha256"), None)
         if not exe or not sha:
             return None          # incomplete release: never offered
@@ -144,7 +162,7 @@ class Updater:
     # ------------------------------------------------------------------ install
     async def install(self) -> dict:
         if not can_install():
-            raise UpdateError("NOT_PACKAGED", "Only the installed Windows app can update itself. Use 'git pull' here.")
+            raise UpdateError("NOT_PACKAGED", "Only the installed Windows or Mac app can update itself. Use 'git pull' here.")
         if self.state != "AVAILABLE" or not self.latest:
             raise UpdateError("NO_UPDATE", "No update is available. Check for updates first.")
         lt = self.latest
@@ -160,9 +178,16 @@ class Updater:
             log.warning("update download failed: %s", exc)
             self.state, self.message = "AVAILABLE", "The download failed. Try again."
             raise UpdateError("DOWNLOAD_FAILED", self.message) from exc
+        if sys.platform == "darwin":
+            try:
+                _install_mac(path)          # checks it can replace the app BEFORE we stop
+            except UpdateError as exc:
+                self.state, self.message = "AVAILABLE", exc.message
+                raise
+        else:
+            log.info("starting installer %s for version %s", path.name, lt["version"])
+            _launch_installer(path)
         self.state, self.message = "INSTALLING", "Installing - the app restarts by itself in a moment."
-        log.info("starting installer %s for version %s", path.name, lt["version"])
-        _launch_installer(path)
         # Let the HTTP response reach the browser, then stop so the installer can replace our files.
         threading.Timer(1.5, lambda: os._exit(0)).start()
         return self.public()
@@ -233,3 +258,55 @@ def _launch_installer(path: Path) -> None:
     if sys.platform == "win32":
         flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP  # type: ignore[attr-defined]
     subprocess.Popen(args, creationflags=flags, close_fds=True)  # noqa: S603 - verified installer
+
+
+def _mac_app_bundle() -> Path:
+    """The running .app: <X>.app/Contents/MacOS/<exe>."""
+    app = Path(sys.executable).resolve().parents[2]
+    if app.suffix != ".app":
+        raise UpdateError("NOT_PACKAGED", "This copy is not running from a Mac .app, so it cannot update itself.")
+    return app
+
+
+def _install_mac(zip_path: Path) -> None:
+    """Unpack the verified zip, then hand over to a small script that waits for this app to quit, swaps the .app
+    (keeping the old one until the new one is in place), and opens the new version. Data is never touched."""
+    app = _mac_app_bundle()
+    if not os.access(app.parent, os.W_OK):
+        raise UpdateError("NOT_WRITABLE", f"The app cannot be replaced in {app.parent}. Move it to the Applications "
+                                          "folder (or install the update from the download page).")
+    staging = zip_path.parent / "unpacked"
+    if staging.exists():
+        subprocess.run(["/bin/rm", "-rf", str(staging)], check=False)
+    staging.mkdir(parents=True)
+    r = subprocess.run(["/usr/bin/ditto", "-x", "-k", str(zip_path), str(staging)], capture_output=True, text=True,
+                       check=False)
+    new_app = next(iter(sorted(staging.glob("*.app"))), None)
+    if r.returncode != 0 or new_app is None:
+        raise UpdateError("BAD_PACKAGE", "The update could not be unpacked. Try again, or install it from the "
+                                         "download page.")
+    script = zip_path.parent / "apply-update.sh"
+    script.write_text(_MAC_SCRIPT.format(pid=os.getpid(), app=_sh(str(app)), new=_sh(str(new_app))), encoding="utf-8")
+    log.info("handing over to %s to replace %s", script, app)
+    subprocess.Popen(["/bin/sh", str(script)], start_new_session=True, close_fds=True,  # noqa: S603
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def _sh(value: str) -> str:
+    return "'" + value.replace("'", "'\\''") + "'"
+
+
+_MAC_SCRIPT = """#!/bin/sh
+# Streaming Device Fleet Controller - apply a verified update (written by the app, run once).
+APP={app}
+NEW={new}
+while kill -0 {pid} 2>/dev/null; do sleep 0.5; done
+rm -rf "$APP.old"
+if mv "$APP" "$APP.old" && mv "$NEW" "$APP"; then
+  rm -rf "$APP.old"
+else
+  [ -d "$APP.old" ] && [ ! -d "$APP" ] && mv "$APP.old" "$APP"
+fi
+xattr -dr com.apple.quarantine "$APP" 2>/dev/null
+open "$APP"
+"""

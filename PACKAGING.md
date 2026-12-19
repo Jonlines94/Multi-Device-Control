@@ -54,8 +54,22 @@ pyinstaller --noconfirm --clean packaging\fleet_controller.spec
 "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DMyAppVersion=0.14.0 packaging\installer.iss
 ```
 
+## macOS (0.16.0)
+
+* `packaging/fleet_controller.spec` builds `Streaming Device Fleet Controller.app` on a Mac (BUNDLE step): bundle id
+  `uk.co.linesdevltd.fleetcontroller`, icon `packaging/mac/AppIcon.icns`, `NSLocalNetworkUsageDescription` and
+  `NSBonjourServices` (every service the discovery code browses - add new ones there, or macOS hides them).
+* The release workflow builds on `macos-15` (Apple Silicon) and `macos-15-intel`, runs `tests/test_mac0160.py`
+  (incl. a real Keychain round trip), smoke-tests the app with `--headless-check`, and publishes
+  `...-macos-<arch>-<v>.dmg` (first install) and `...-macos-<arch>-<v>.zip` (in-app updates), each with `.sha256`.
+* In-app update on Mac: download zip -> verify SHA-256 -> unpack with `ditto` -> a small script waits for the app
+  to quit, swaps the .app (rolls back if the swap fails), clears quarantine and opens it. The app must be in a
+  folder the user can write to (Applications is fine for an admin user).
+* Vault: AES-256-GCM, key in the login Keychain (`uk.co.linesdevltd.fleetcontroller.vault`).
+
 ## Still to do
 
+* **Mac signing and notarisation** (Apple Developer Program): removes the "Open Anyway" step on first install.
 * **Code signing.** Builds are unsigned, so Windows SmartScreen shows "Windows protected your PC" on the first install
   (More info -> Run anyway). Silent in-app updates are not blocked by this. A code-signing certificate removes the warning.
 

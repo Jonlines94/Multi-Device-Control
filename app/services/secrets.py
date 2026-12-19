@@ -1,4 +1,4 @@
-"""Secret storage (0.9.0): Windows DPAPI for streaming-service credentials.
+"""Secret storage (0.9.0): Windows DPAPI (and, since 0.16.0, the macOS Keychain) for streaming-service credentials.
 
 Scope: secrets THIS product creates and must keep: application-account credentials (e.g. a Netflix e-mail and
 password the operator saves). Apple TV pairing credentials (pyatv FileStorage) and Google TV certificates are NOT
@@ -7,6 +7,7 @@ moved by this module; see docs/SECURITY_REVIEW.md for why and for the plan.
 Layers:
   SecretStore    put / get / delete / names on named byte blobs.
   PlainFileStore  owner-only file, NOT encrypted. Never used for application credentials: the vault refuses it.
+  MacKeychainStore  (0.16.0) AES-256-GCM with a random key kept in the macOS login Keychain.
   WindowsDpapiStore  CryptProtectData / CryptUnprotectData, scoped to the current Windows USER, with an
                  application-specific entropy value, UI forbidden, buffers wiped after use. ctypes only.
   (the vault, services/vault.py, sits on top and is what the rest of the product uses)
@@ -216,14 +217,106 @@ class WindowsDpapiStore(_FileBacked):
         return self._backend.unprotect(blob, ENTROPY)
 
 
+# --------------------------------------------------------------------------- #
+# macOS Keychain (0.16.0)
+# --------------------------------------------------------------------------- #
+KEYCHAIN_SERVICE = "uk.co.linesdevltd.fleetcontroller.vault"
+KEYCHAIN_ACCOUNT = "vault-key-v1"
+
+
+class _KeyBackend(Protocol):
+    def get(self) -> Optional[bytes]: ...
+    def put(self, key: bytes) -> None: ...
+
+
+class _SecurityCliKeychain:
+    """Keeps ONE random 256-bit vault key in the user's login Keychain, using Apple's /usr/bin/security tool.
+    Only this macOS user (and this Keychain) can read it, like DPAPI's per-user binding on Windows."""
+
+    TOOL = "/usr/bin/security"
+
+    def __init__(self) -> None:
+        import sys as _sys
+        if _sys.platform != "darwin" or not Path(self.TOOL).exists():
+            raise SecretStoreError("The macOS Keychain is only available on a Mac")
+
+    def _run(self, *args: str) -> "subprocess.CompletedProcess[str]":
+        import subprocess
+        return subprocess.run([self.TOOL, *args], capture_output=True, text=True, timeout=20, check=False)
+
+    def get(self) -> Optional[bytes]:
+        p = self._run("find-generic-password", "-a", KEYCHAIN_ACCOUNT, "-s", KEYCHAIN_SERVICE, "-w")
+        if p.returncode != 0:
+            return None
+        try:
+            key = bytes.fromhex(p.stdout.strip())
+        except ValueError as exc:
+            raise SecretStoreError("The vault key in the Keychain is damaged") from exc
+        if len(key) != 32:
+            raise SecretStoreError("The vault key in the Keychain is damaged")
+        return key
+
+    def put(self, key: bytes) -> None:
+        p = self._run("add-generic-password", "-U", "-a", KEYCHAIN_ACCOUNT, "-s", KEYCHAIN_SERVICE,
+                      "-l", "Streaming Device Fleet Controller vault key", "-w", key.hex())
+        if p.returncode != 0:
+            raise SecretStoreError(f"The Keychain refused to store the vault key ({p.returncode})")
+
+
+class MacKeychainStore(_FileBacked):
+    """Encrypted with AES-256-GCM. The key is random, created once and kept in the macOS login Keychain, so the
+    file can only be read by the same Mac user with the same Keychain (machine-bound, like Windows DPAPI)."""
+    kind = "keychain"
+    encrypted_at_rest = True
+
+    def __init__(self, path: Path, backend: Optional[_KeyBackend] = None) -> None:
+        super().__init__(path)
+        self._keys = backend if backend is not None else _SecurityCliKeychain()
+        self._key: Optional[bytes] = None
+
+    def _get_key(self, create: bool) -> bytes:
+        if self._key is None:
+            key = self._keys.get()
+            if key is None:
+                if not create:
+                    raise SecretStoreError("The vault key is not in this Mac's Keychain (different Mac or user?)")
+                key = os.urandom(32)
+                self._keys.put(key)
+            self._key = key
+        return self._key
+
+    def _wrap(self, value: bytes) -> bytes:
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        nonce = os.urandom(12)
+        return nonce + AESGCM(self._get_key(create=True)).encrypt(nonce, value, ENTROPY)
+
+    def _unwrap(self, blob: bytes) -> bytes:
+        from cryptography.exceptions import InvalidTag
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        if len(blob) < 13:
+            raise SecretStoreError("A vault entry is damaged")
+        try:
+            return AESGCM(self._get_key(create=False)).decrypt(blob[:12], blob[12:], ENTROPY)
+        except InvalidTag as exc:
+            raise SecretStoreError("A vault entry could not be decrypted on this Mac") from exc
+
+
 def get_store(path: Optional[Path] = None, *, require_encrypted: bool = False) -> Optional[SecretStore]:
-    """The store for this machine. `ATVFC_SECRET_STORE=plain|dpapi` (default: dpapi on Windows, else plain).
+    """The store for this machine. `ATVFC_SECRET_STORE=plain|dpapi|keychain` (default: dpapi on Windows, keychain
+    on macOS, else plain).
     With require_encrypted=True a non-encrypted result is None: callers that must not keep a secret in
     plaintext (the vault) then know that secure storage is unavailable."""
     path = path or (config.DATA_DIR / "secrets.dpapi.json")
-    choice = os.environ.get("ATVFC_SECRET_STORE", "dpapi" if os.name == "nt" else "plain").strip().lower()
+    import sys as _sys
+    default = "dpapi" if os.name == "nt" else ("keychain" if _sys.platform == "darwin" else "plain")
+    choice = os.environ.get("ATVFC_SECRET_STORE", default).strip().lower()
     store: Optional[SecretStore]
-    if choice == "dpapi":
+    if choice == "keychain":
+        try:
+            store = MacKeychainStore(path)
+        except SecretStoreError:
+            store = None if require_encrypted else PlainFileStore(path.with_name("secrets.plain.json"))
+    elif choice == "dpapi":
         try:
             store = WindowsDpapiStore(path)
         except SecretStoreError:

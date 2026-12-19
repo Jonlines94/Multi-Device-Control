@@ -130,7 +130,7 @@ async def save_account(app_id: str, body: AccountBody, request: Request):
     _implemented(app_id)
     s, db = svc(request), db_of(request)
     if not s.vault.available:
-        raise ApiError(503, "VAULT_UNAVAILABLE", "SECURE CREDENTIAL STORAGE (WINDOWS DPAPI) IS NOT AVAILABLE ON THIS COMPUTER. NOTHING WAS SAVED.")
+        raise ApiError(503, "VAULT_UNAVAILABLE", "SECURE CREDENTIAL STORAGE (WINDOWS DPAPI OR MACOS KEYCHAIN) IS NOT AVAILABLE ON THIS COMPUTER. NOTHING WAS SAVED.")
     user = _clean_credential(body.username.strip(), "E-MAIL")
     pw = body.password.get_secret_value()
     _clean_credential(pw, "PASSWORD")

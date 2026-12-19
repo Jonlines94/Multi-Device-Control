@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.16.0 - Mac app
+* NEW **macOS app**: "Streaming Device Fleet Controller.app" for **Apple Silicon** and **Intel** Macs, in its own
+  window (WebKit), with the same features as Windows. Install from the `.dmg`; updates arrive in the app.
+* NEW **Mac auto-update**: the app picks the build for its chip, verifies the SHA-256, quits, swaps the app and
+  opens the new version. Data is never touched.
+* NEW **encrypted vault on Mac**: saved streaming-service passwords are encrypted (AES-256-GCM) with a random key
+  kept in the macOS login Keychain - machine- and user-bound, like DPAPI on Windows.
+* Mac data folder: `~/Library/Application Support/AppleTVFleetController`.
+* The Mac app declares the network services it browses, so macOS asks once for **Local Network** access; allow it,
+  or Apple TVs and Google TVs cannot be found.
+* Error messages use native Mac alerts.
+* Not yet signed or notarised by Apple: the first open needs System Settings -> Privacy & Security -> Open Anyway.
+* Apple TV Screen Test 1.2.0 also runs on Mac, and checks whether the Apple TV appears as a video source to our own
+  code (as it does in QuickTime) - the basis for a Mac capture box.
+* Release pipeline builds and smoke-tests Windows and both Mac builds, runs a real Keychain round trip on a Mac,
+  and publishes them together.
+* Tests: `tests/test_mac0160.py`.
+
 ## 0.15.0 - A real desktop program
 * The controller now opens in **its own program window** - no console window and no browser tab. Closing the window
   quits the program completely.

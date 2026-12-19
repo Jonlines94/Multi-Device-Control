@@ -13,7 +13,7 @@ from pathlib import Path
 PRODUCT_NAME = "Streaming Device Fleet Controller"
 PRODUCT_SLUG = "apple-tv-fleet-controller"
 LEGACY_SLUGS = ("destiny-atv-controller",)  # accepted by the launcher's "already running" check
-PROJECT_VERSION = "0.15.0"
+PROJECT_VERSION = "0.16.0"
 
 # --- in-app updates (0.14.0): GitHub Releases of this repository ------------- #
 # The installed EXE checks the latest release here and can install it in place (app/services/updater.py).
@@ -34,6 +34,8 @@ def _env(name: str, legacy: str, default: str) -> str:
 
 def _default_user_dir() -> Path:
     """Where a *packaged* install keeps its data (never inside Program Files)."""
+    if sys.platform == "darwin" and not os.environ.get("LOCALAPPDATA"):      # 0.16.0: the Mac app
+        return Path.home() / "Library" / "Application Support" / "AppleTVFleetController"
     base = os.environ.get("LOCALAPPDATA") or os.environ.get("XDG_DATA_HOME") or str(Path.home())
     return Path(base) / "AppleTVFleetController"
 

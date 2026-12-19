@@ -1,5 +1,5 @@
-# Builds the separate Apple TV Screen Test tool (GPL-3.0, bundles pymobiledevice3) and publishes it as a
-# PRE-RELEASE, so the Fleet Controller's in-app updater (releases/latest) never offers it.
+# Builds the separate Apple TV Screen Test tool (GPL-3.0, bundles pymobiledevice3) for Windows and both Mac
+# chips, and publishes it as a PRE-RELEASE, so the Fleet Controller's in-app updater never offers it.
 name: Apple TV Screen Test
 
 on:
@@ -13,10 +13,17 @@ permissions:
 
 jobs:
   build:
-    runs-on: windows-latest
-    defaults:
-      run:
-        shell: pwsh
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - runner: windows-latest
+            name: windows
+          - runner: macos-15
+            name: macos-arm64
+          - runner: macos-15-intel
+            name: macos-x86_64
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -26,26 +33,50 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r tools/atv_screen_test/requirements.txt "pyinstaller>=6.10"
-      - name: Read version
-        id: ver
-        run: |
-          $v = python -c "import re;print(re.search(r'TOOL_VERSION = .([0-9.]+).', open('tools/atv_screen_test/atv_screen_test.py').read()).group(1))"
-          "version=$v" >> $env:GITHUB_OUTPUT
-      - name: Build EXE
+      - name: Build
         run: pyinstaller --noconfirm --clean --distpath dist tools/atv_screen_test/atv_screen_test.spec
-      - name: Self-test - the EXE starts and every module it needs is inside
+      - name: Self-test (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
         run: |
           $p = Start-Process "dist\AppleTV-Screen-Test.exe" -ArgumentList "--selftest", "selftest.txt" -Wait -PassThru
           $out = Get-Content selftest.txt -Raw -ErrorAction SilentlyContinue
           Write-Host $out
           if ($p.ExitCode -ne 0 -or "$out" -notmatch "selftest ok") { throw "self-test failed" }
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item dist\AppleTV-Screen-Test.exe out\
+      - name: Self-test and zip (Mac)
+        if: runner.os == 'macOS'
+        run: |
+          APP="dist/Apple TV Screen Test.app"
+          "$APP/Contents/MacOS/AppleTV-Screen-Test" --selftest selftest.txt || true
+          cat selftest.txt
+          grep -q "selftest ok" selftest.txt
+          mkdir -p out
+          ditto -c -k --sequesterRsrc --keepParent "$APP" "out/AppleTV-Screen-Test-${{ matrix.name }}.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: out/*
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
       - name: Publish pre-release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "atv-screen-test-v${{ steps.ver.outputs.version }}"
-          gh release delete $tag --yes --cleanup-tag 2>$null
-          gh release create $tag dist\AppleTV-Screen-Test.exe --prerelease `
-            --title "Apple TV Screen Test ${{ steps.ver.outputs.version }}" `
-            --notes "Diagnostic tool: measures how fast the Fleet Controller can see an Apple TV's screen (screenshots and tvOS 27 live video). GPL-3.0 (bundles pymobiledevice3). Not part of the controller; never offered by its auto-update." `
+          v=$(python3 -c "import re;print(re.search(r'TOOL_VERSION = \"([0-9.]+)\"', open('tools/atv_screen_test/atv_screen_test.py').read()).group(1))")
+          tag="atv-screen-test-v$v"
+          gh release delete "$tag" --yes --cleanup-tag 2>/dev/null || true
+          ls -la assets
+          gh release create "$tag" assets/* --prerelease --title "Apple TV Screen Test $v" \
+            --notes "Diagnostic tool: measures how fast the Fleet Controller can see an Apple TV's screen (screenshots, tvOS 27 live video, and on Mac whether the Apple TV appears as a video source). Windows: AppleTV-Screen-Test.exe. Mac: the zip for your chip (Apple Silicon = arm64, Intel = x86_64). GPL-3.0 (bundles pymobiledevice3). Not part of the controller; never offered by its auto-update." \
             --target "${{ github.sha }}"

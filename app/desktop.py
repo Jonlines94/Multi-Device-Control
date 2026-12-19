@@ -33,11 +33,22 @@ def _fix_streams() -> None:
 
 
 def message(text: str, title: str = PRODUCT, error: bool = True) -> None:
-    """Show a Windows message box (there is no console to print to)."""
+    """Show a message box (there is no console to print to): Windows MessageBox or a macOS alert."""
     if sys.platform == "win32":
         import ctypes
 
         ctypes.windll.user32.MessageBoxW(None, text, title, 0x10 if error else 0x40)
+    elif sys.platform == "darwin":            # 0.16.0: native Mac alert
+        import subprocess
+
+        def q(v: str) -> str:
+            return '"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"'
+        icon = "stop" if error else "note"
+        script = f"display dialog {q(text)} with title {q(title)} buttons {{\"OK\"}} default button 1 with icon {icon}"
+        try:
+            subprocess.run(["/usr/bin/osascript", "-e", script], timeout=600, check=False)
+        except Exception:  # noqa: BLE001
+            print(f"{title}: {text}", file=sys.stderr)
     else:
         print(f"{title}: {text}", file=sys.stderr)
 
@@ -146,6 +157,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.headless_check:
         h = _health(port)
         print(json.dumps(h))
+        if sys.platform == "darwin":       # the Mac window code (WebKit via PyObjC) must be inside the app
+            try:
+                import webview.platforms.cocoa  # noqa: F401
+                print("window component: ok")
+            except Exception as exc:  # noqa: BLE001
+                print(f"window component missing: {exc!r}")
+                server.should_exit = True
+                engine.join(15)
+                return 2
         server.should_exit = True
         engine.join(15)
         return 0 if h and h.get("ok") else 1
@@ -171,8 +191,9 @@ def main(argv: list[str] | None = None) -> int:
         webview.start(private_mode=False, storage_path=str(storage))   # keeps saved views between runs
     except Exception as exc:  # noqa: BLE001
         log.exception("window could not open")
-        message(f"The program window could not open ({exc}).\n\nMicrosoft Edge WebView2 Runtime is required; it is "
-                "part of Windows 10 and 11 and can be installed from microsoft.com/edge/webview2.")
+        hint = ("Microsoft Edge WebView2 Runtime is required; it is part of Windows 10 and 11 and can be installed "
+                "from microsoft.com/edge/webview2." if sys.platform == "win32" else "Reinstall the program.")
+        message(f"The program window could not open ({exc}).\n\n{hint}")
         server.should_exit = True
         return 1
 

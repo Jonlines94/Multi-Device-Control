@@ -89,7 +89,7 @@ class SettingsBody(BaseModel):
 def _store_credentials(request: Request, account_id: int, username: str, password: str) -> None:
     s = svc(request)
     if not s.vault.available:
-        raise ApiError(503, "VAULT_UNAVAILABLE", "SECURE CREDENTIAL STORAGE (WINDOWS DPAPI) IS NOT AVAILABLE ON THIS COMPUTER. NOTHING WAS SAVED.")
+        raise ApiError(503, "VAULT_UNAVAILABLE", "SECURE CREDENTIAL STORAGE (WINDOWS DPAPI OR MACOS KEYCHAIN) IS NOT AVAILABLE ON THIS COMPUTER. NOTHING WAS SAVED.")
     user = _clean(username.strip(), "USER NAME")
     _clean(password, "PASSWORD")
     h1, h2 = redaction.registry.add(user), redaction.registry.add(password)
@@ -172,7 +172,7 @@ async def create_account(body: AccountBody, request: Request):
     if bool(body.username) != bool(body.password):
         raise ApiError(422, "BAD_REQUEST", "ENTER BOTH THE USER NAME AND THE PASSWORD, OR NEITHER")
     if body.username and not svc(request).vault.available:
-        raise ApiError(503, "VAULT_UNAVAILABLE", "SECURE CREDENTIAL STORAGE (WINDOWS DPAPI) IS NOT AVAILABLE ON THIS COMPUTER. NOTHING WAS SAVED.")
+        raise ApiError(503, "VAULT_UNAVAILABLE", "SECURE CREDENTIAL STORAGE (WINDOWS DPAPI OR MACOS KEYCHAIN) IS NOT AVAILABLE ON THIS COMPUTER. NOTHING WAS SAVED.")
     acc = db.appaccounts.create_account(body.app_id, body.display_name or "", auth_method=body.auth_method or "TEXT_CREDENTIALS",
                                         profile_name=body.profile_name or "", notes=body.notes or "")
     if body.username and body.password:

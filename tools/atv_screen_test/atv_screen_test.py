@@ -7,7 +7,8 @@ A separate diagnostic program with its own window (no console). GPL-3.0, because
   3. measures SCREENSHOTS: frames per second, time per frame, image size and resolution,
   4. measures LIVE VIDEO (the stream Xcode's Device Hub uses, tvOS 27+): frames per second, and shows it in the
      browser so it can be judged by eye,
-  5. writes everything to "Apple TV Screen Test" on the Desktop (results.txt, sample screenshots, debug.log).
+  5. Mac only: checks whether the Apple TV appears as a video source to our own code (as it does in QuickTime),
+  6. writes everything to "Apple TV Screen Test" on the Desktop (results.txt, sample screenshots, debug.log).
 
 Protected video (Netflix, Apple TV app films...) is expected to be BLACK in both tests. That is correct.
 
@@ -33,9 +34,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-TOOL_VERSION = "1.1.0"
+TOOL_VERSION = "1.2.0"
 TITLE = "Apple TV Screen Test"
 SCREENSHOT_SECONDS = 20
+N = 5 if sys.platform == "darwin" else 4      # number of steps shown
 VIDEO_SECONDS = 30
 
 OUT_DIR = Path.cwd()
@@ -230,6 +232,9 @@ class TkUi(Ui):
         try:
             if sys.platform == "win32":
                 os.startfile(OUT_DIR)  # noqa: S606
+            elif sys.platform == "darwin":
+                import subprocess
+                subprocess.run(["/usr/bin/open", str(OUT_DIR)], check=False)
             else:
                 webbrowser.open(OUT_DIR.as_uri())
         except Exception:  # noqa: BLE001
@@ -327,7 +332,7 @@ async def pair_new(before: set[str]) -> str:
     from pymobiledevice3.pair_records import iter_remote_paired_identifiers
     from pymobiledevice3.remote.tunnel_service import RemotePairingManualPairingService
 
-    heading("Step 1 of 4 - Pair with the Apple TV")
+    heading(f"Step 1 of {N} - Pair with the Apple TV")
     await in_thread(UI.info, "Pair with the Apple TV",
                     "On the Apple TV you want to test, open:\n\n"
                     "Settings  >  Remotes and Devices  >  Remote App and Devices\n\n"
@@ -340,7 +345,7 @@ async def pair_new(before: set[str]) -> str:
             break
     if not devices:
         raise Stop("No Apple TV was found in pairing mode. Check that the Apple TV is on 'Remote App and Devices' "
-                   "and that this PC is on the same network.")
+                   "and that this computer is on the same network.")
     if len(devices) == 1:
         device = devices[0]
     else:
@@ -382,7 +387,7 @@ async def pair_new(before: set[str]) -> str:
 async def connect(record: str):
     from pymobiledevice3.remote.userspace_tunnel import UserspaceRsdTunnel
 
-    heading("Step 2 of 4 - Connect")
+    heading(f"Step 2 of {N} - Connect")
     say("Opening a secure connection to the Apple TV (no administrator rights needed)...")
     t0 = time.perf_counter()
     tunnel = UserspaceRsdTunnel(serial=record, remotepairing=True)
@@ -417,7 +422,7 @@ async def ensure_developer_image(rsd) -> None:
 async def screenshot_test(rsd) -> None:
     from pymobiledevice3.remote.core_device.screen_capture_service import ScreenCaptureService
 
-    heading(f"Step 3 of 4 - Screenshot speed ({SCREENSHOT_SECONDS} seconds)")
+    heading(f"Step 3 of {N} - Screenshot speed ({SCREENSHOT_SECONDS} seconds)")
     say("Leave the Apple TV on the home screen or a menu (not a film) for this test.")
     times: list[float] = []
     sizes: list[int] = []
@@ -458,7 +463,7 @@ async def screenshot_test(rsd) -> None:
 async def video_test(rsd) -> None:
     from packaging.version import Version
 
-    heading(f"Step 4 of 4 - Live video ({VIDEO_SECONDS} seconds)")
+    heading(f"Step 4 of {N} - Live video ({VIDEO_SECONDS} seconds)")
     if Version(rsd.product_version) < Version("27.0"):
         note(f"Live video: NOT AVAILABLE - needs tvOS 27 or later (this Apple TV runs {rsd.product_version}).")
         return
@@ -518,6 +523,74 @@ async def video_test(rsd) -> None:
         pass
 
 
+# ================================================================== step 5 (Mac only): QuickTime-style source
+
+def _allow_screen_capture_devices() -> str:
+    """Ask CoreMediaIO to publish screen-capture devices (the switch QuickTime flips for iPhones/Apple TVs)."""
+    import ctypes
+    import ctypes.util
+
+    path = ctypes.util.find_library("CoreMediaIO") or "/System/Library/Frameworks/CoreMediaIO.framework/CoreMediaIO"
+    cmio = ctypes.CDLL(path)
+
+    class Address(ctypes.Structure):
+        _fields_ = [("selector", ctypes.c_uint32), ("scope", ctypes.c_uint32), ("element", ctypes.c_uint32)]
+
+    def fourcc(code: str) -> int:
+        return int.from_bytes(code.encode("ascii"), "big")
+
+    addr = Address(fourcc("yes "), fourcc("glob"), 0)   # kCMIOHardwarePropertyAllowScreenCaptureDevices
+    allow = ctypes.c_uint32(1)
+    cmio.CMIOObjectSetPropertyData.argtypes = [ctypes.c_uint32, ctypes.POINTER(Address), ctypes.c_uint32,
+                                               ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p]
+    rc = cmio.CMIOObjectSetPropertyData(1, ctypes.byref(addr), 0, None, ctypes.sizeof(allow), ctypes.byref(allow))
+    return "on" if rc == 0 else f"error {rc}"
+
+
+def _capture_devices() -> list[str]:
+    import AVFoundation as AVF  # pyobjc
+
+    names = []
+    for media in (AVF.AVMediaTypeVideo, AVF.AVMediaTypeMuxed):
+        try:
+            for d in AVF.AVCaptureDevice.devicesWithMediaType_(media) or []:
+                n = f"{d.localizedName()}  [{d.modelID() or '?'}]"
+                if n not in names:
+                    names.append(n)
+        except Exception as exc:  # noqa: BLE001
+            logging.warning("listing %s devices failed: %r", media, exc)
+    return names
+
+
+async def mac_capture_check() -> None:
+    heading("Step 5 of 5 - Mac: can our own code see the Apple TV like QuickTime does?")
+    if sys.platform != "darwin":
+        return
+    say("This checks whether the Apple TV appears as a video source to apps other than QuickTime.")
+    say("Tip: if QuickTime Player has shown this Apple TV before (with the AirPlay code), it is more likely to appear.")
+    try:
+        note(f"Screen-capture devices switch: {_allow_screen_capture_devices()}")
+    except Exception as exc:  # noqa: BLE001
+        note(f"Screen-capture devices switch: could not be set ({type(exc).__name__}: {exc})")
+    found: list[str] = []
+    for i in range(10):                       # devices can take a few seconds to appear
+        await asyncio.sleep(1.5)
+        try:
+            found = await in_thread(_capture_devices)
+        except Exception as exc:  # noqa: BLE001
+            note(f"Video sources could not be listed ({type(exc).__name__}: {exc})")
+            return
+        if any("apple tv" in n.lower() or "appletv" in n.lower() for n in found):
+            break
+        if i == 0:
+            say("Looking for video sources...")
+    note("Video sources seen by this app: " + (", ".join(found) if found else "none"))
+    if any("apple tv" in n.lower() or "appletv" in n.lower() for n in found):
+        note("RESULT: the Apple TV IS visible to our own code - a Mac capture box is possible.")
+    else:
+        note("RESULT: the Apple TV did not appear to our own code (QuickTime may still show it).")
+
+
 # ================================================================== orchestration
 
 async def run_steps() -> None:
@@ -527,6 +600,8 @@ async def run_steps() -> None:
         await ensure_developer_image(rsd)
         await screenshot_test(rsd)
         await video_test(rsd)
+        if sys.platform == "darwin":
+            await mac_capture_check()
     finally:
         try:
             await asyncio.wait_for(tunnel.aclose(), timeout=5)
@@ -567,6 +642,9 @@ def selftest(result_file: Optional[str]) -> int:
         import pymobiledevice3.remote.userspace_tunnel  # noqa: F401
         import pymobiledevice3.services.mobile_image_mounter  # noqa: F401
         import tkinter  # noqa: F401
+        if sys.platform == "darwin":
+            import AVFoundation  # noqa: F401  (Step 5: video sources)
+            lines.append(f"mac video sources listable: {len(_capture_devices())}")
         from pymobiledevice3.bonjour import browse_remotepairing_manual_pairing
         from pymobiledevice3.pair_records import iter_remote_paired_identifiers
 
@@ -613,7 +691,7 @@ def main() -> int:
     ui.log("  - whether live video of its screen works (tvOS 27 or later), and how smooth it is")
     ui.log("")
     ui.log("Before you start:")
-    ui.log("  - this PC must be on the same network as the Apple TV (wired is best)")
+    ui.log("  - this computer must be on the same network as the Apple TV (wired is best)")
     ui.log("  - have the Apple TV remote to hand")
     ui.log("  - films and protected video show as black - that is expected")
     ui.log("")

@@ -81,7 +81,7 @@ def mask_account(username: str) -> str:
 class SecretVault:
     def __init__(self, store: Optional[SecretStore], reason: str = "") -> None:
         self._store = store if (store is not None and store.encrypted_at_rest) else None
-        self.reason = reason or ("" if self._store else "Secure credential storage (Windows DPAPI) is not available on this computer.")
+        self.reason = reason or ("" if self._store else "Secure credential storage (Windows DPAPI or macOS Keychain) is not available on this computer.")
 
     @property
     def available(self) -> bool:

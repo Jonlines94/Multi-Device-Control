@@ -1,7 +1,10 @@
 # Build + release pipeline.
 #
-# Every push to main runs the tests. When app/config.py PROJECT_VERSION is a version that has no tag yet,
-# the Windows EXE and installer are built, smoke-tested and published as GitHub Release v<version>.
+# Every push to main runs the tests. When app/config.py PROJECT_VERSION is a version that has no tag yet:
+#   * Windows: EXE + installer, smoke-tested
+#   * macOS (0.16.0): .app for Apple Silicon and for Intel, smoke-tested, packed as .dmg (first install) and .zip
+#     (in-app updates), plus a Keychain vault round trip on a real Mac
+# and all of them are published together as GitHub Release v<version>.
 # Installed apps see that release within 6 hours (or at once with About -> Check for updates) and update in place.
 #
 # To ship a change:  bump PROJECT_VERSION in app/config.py, add a CHANGELOG.md section, push to main.
@@ -20,6 +23,23 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      release: ${{ steps.ver.outputs.release }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Read version
+        id: ver
+        run: |
+          v=$(python3 packaging/version.py)
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          if git tag -l "v$v" | grep -q .; then echo "release=false" >> "$GITHUB_OUTPUT"; echo "v$v is already released."
+          else echo "release=true" >> "$GITHUB_OUTPUT"; echo "Releasing v$v"; fi
+
   test:
     runs-on: ubuntu-latest
     steps:
@@ -33,44 +53,27 @@ jobs:
       - name: Tests
         run: python -m pytest -q
 
-  release:
-    needs: test
+  windows:
+    needs: [check, test]
+    if: needs.check.outputs.release == 'true'
     runs-on: windows-latest
     defaults:
       run:
         shell: pwsh
     steps:
       - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-
-      - name: Read version
-        id: ver
-        run: |
-          $v = (python packaging/version.py).Trim()
-          "version=$v" >> $env:GITHUB_OUTPUT
-          if (git tag -l "v$v") { "exists=true" >> $env:GITHUB_OUTPUT; Write-Host "v$v is already released - nothing to publish." }
-          else { "exists=false" >> $env:GITHUB_OUTPUT; Write-Host "Releasing v$v" }
-
       - uses: actions/setup-python@v6
-        if: steps.ver.outputs.exists == 'false'
         with:
           python-version: "3.13"
           cache: pip
-
       - name: Install (runtime dependencies only + PyInstaller)
-        if: steps.ver.outputs.exists == 'false'
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt -c requirements-lock.txt
           pip install "pyinstaller>=6.10"
-
       - name: Build EXE
-        if: steps.ver.outputs.exists == 'false'
         run: pyinstaller --noconfirm --clean packaging/fleet_controller.spec
-
       - name: Smoke test - the built EXE must start its engine, and the window component must be bundled
-        if: steps.ver.outputs.exists == 'false'
         env:
           ATVFC_UPDATES: "0"
         run: |
@@ -84,32 +87,96 @@ jobs:
             if (-not (Get-ChildItem $dir -Recurse -Filter $f -ErrorAction SilentlyContinue)) { throw "$f is missing from the build" }
           }
           Write-Host "EXE engine started; window component bundled."
-
       - name: Build installer
-        if: steps.ver.outputs.exists == 'false'
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
-          & $iscc "/DMyAppVersion=${{ steps.ver.outputs.version }}" packaging\installer.iss
+          & $iscc "/DMyAppVersion=${{ needs.check.outputs.version }}" packaging\installer.iss
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
-
-      - name: Checksum and release notes
-        if: steps.ver.outputs.exists == 'false'
+      - name: Checksum
         run: |
-          $v = "${{ steps.ver.outputs.version }}"
-          $exe = "dist\StreamingDeviceFleetController-Setup-$v.exe"
-          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
-          "$hash  StreamingDeviceFleetController-Setup-$v.exe" | Out-File -Encoding ascii "$exe.sha256"
-          $env:PYTHONIOENCODING = "utf-8"
-          python packaging/release_notes.py $v | Out-File -Encoding utf8 dist\notes.md
+          $v = "${{ needs.check.outputs.version }}"
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item "dist\StreamingDeviceFleetController-Setup-$v.exe" out\
+          $hash = (Get-FileHash "out\StreamingDeviceFleetController-Setup-$v.exe" -Algorithm SHA256).Hash.ToLower()
+          "$hash  StreamingDeviceFleetController-Setup-$v.exe" | Out-File -Encoding ascii "out\StreamingDeviceFleetController-Setup-$v.exe.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: out/*
+          if-no-files-found: error
 
-      - name: Publish GitHub Release
-        if: steps.ver.outputs.exists == 'false'
+  mac:
+    needs: [check, test]
+    if: needs.check.outputs.release == 'true'
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - runner: macos-15          # Apple Silicon
+            arch: arm64
+          - runner: macos-15-intel    # Intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+      - name: Install (runtime + test dependencies + PyInstaller)
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt -c requirements-lock.txt
+          pip install "pyinstaller>=6.10"
+          python -c "import platform; print('building on', platform.machine())"
+      - name: Keychain vault round trip on a real Mac
+        run: python -m pytest -q tests/test_mac0160.py
+      - name: Build the .app
+        run: pyinstaller --noconfirm --clean packaging/fleet_controller.spec
+      - name: Smoke test - the built app must start its engine
+        env:
+          ATVFC_UPDATES: "0"
+        run: |
+          APP="dist/Streaming Device Fleet Controller.app"
+          "$APP/Contents/MacOS/StreamingDeviceFleetController" --headless-check || {
+            tail -80 "$HOME/Library/Application Support/AppleTVFleetController/logs/"*.log 2>/dev/null; exit 1; }
+          file "$APP/Contents/MacOS/StreamingDeviceFleetController"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :NSLocalNetworkUsageDescription" "$APP/Contents/Info.plist"
+      - name: Pack .dmg (first install) and .zip (in-app updates)
+        run: |
+          V="${{ needs.check.outputs.version }}"; A="${{ matrix.arch }}"
+          APP="dist/Streaming Device Fleet Controller.app"
+          mkdir -p out dmg
+          ditto -c -k --sequesterRsrc --keepParent "$APP" "out/StreamingDeviceFleetController-macos-$A-$V.zip"
+          cp -R "$APP" dmg/ && ln -s /Applications dmg/Applications
+          hdiutil create -volname "Fleet Controller $V" -srcfolder dmg -ov -format UDZO "out/StreamingDeviceFleetController-macos-$A-$V.dmg"
+          cd out
+          for f in *.zip *.dmg; do shasum -a 256 "$f" > "$f.sha256"; done
+          ls -la
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-${{ matrix.arch }}
+          path: out/*
+          if-no-files-found: error
+
+  publish:
+    needs: [check, windows, mac]
+    if: needs.check.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Publish GitHub Release (Windows + Mac together)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $v = "${{ steps.ver.outputs.version }}"
-          gh release create "v$v" `
-            "dist\StreamingDeviceFleetController-Setup-$v.exe" `
-            "dist\StreamingDeviceFleetController-Setup-$v.exe.sha256" `
-            --title "Streaming Device Fleet Controller $v" --notes-file dist\notes.md --target "${{ github.sha }}"
+          v="${{ needs.check.outputs.version }}"
+          python3 packaging/release_notes.py "$v" > notes.md
+          ls -la assets
+          gh release create "v$v" assets/* --title "Streaming Device Fleet Controller $v" \
+            --notes-file notes.md --target "${{ github.sha }}"
