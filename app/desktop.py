@@ -63,6 +63,10 @@ def _health(port: int) -> dict | None:
 
 def _port_free(port: int) -> bool:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        if sys.platform != "win32":
+            # Same rule as the engine's own socket: a port the previous copy just released (TIME_WAIT, e.g. right
+            # after an update restart) counts as free, so the app keeps its usual address.
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             s.bind(("127.0.0.1", port))
             return True
