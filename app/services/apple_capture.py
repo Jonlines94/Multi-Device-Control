@@ -24,8 +24,8 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from app.services.network_video import SourceError
 
-INSTALL_HINT = ("APPLE NATIVE CAPTURE NEEDS PYMOBILEDEVICE3 - IT IS A SEPARATE INSTALL (GPLV3, NOT BUNDLED). "
-                "SOURCE INSTALL: .venv\\Scripts\\python.exe -m pip install pymobiledevice3, THEN RESTART")
+INSTALL_HINT = ("NOT BUILT INTO THE CONTROLLER (IT NEEDS PYMOBILEDEVICE3, GPLV3). USE THE SEPARATE 'APPLE TV SCREEN "
+                "TEST' TOOL FROM THE GITHUB RELEASES PAGE TO MEASURE THIS APPLE TV'S SCREENSHOTS AND LIVE VIDEO.")
 
 
 def available() -> Tuple[bool, str]:

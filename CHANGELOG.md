@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.16.1 - Clearer Screen Capture Lab message
+* The Apple native capture methods in Screen Capture Lab now say plainly that they are not built into the controller
+  and point to the separate Apple TV Screen Test tool, instead of showing Windows developer install commands.
+* Mac first-open note: an app downloaded from the internet and not yet signed by Apple only opens by double-click
+  after it has been approved (System Settings -> Privacy & Security -> Open Anyway).
+
 ## 0.16.0 - Mac app
 * NEW **macOS app**: "Streaming Device Fleet Controller.app" for **Apple Silicon** and **Intel** Macs, in its own
   window (WebKit), with the same features as Windows. Install from the `.dmg`; updates arrive in the app.
