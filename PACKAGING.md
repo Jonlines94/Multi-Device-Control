@@ -67,9 +67,27 @@ pyinstaller --noconfirm --clean packaging\fleet_controller.spec
   folder the user can write to (Applications is fine for an admin user).
 * Vault: AES-256-GCM, key in the login Keychain (`uk.co.linesdevltd.fleetcontroller.vault`).
 
+## Mac signing and notarisation
+
+`packaging/mac/sign_and_notarize.sh` (run by the release workflow) signs every program and library in the app with
+the **Developer ID Application** certificate (hardened runtime, `packaging/mac/entitlements.plist`: camera/sound for
+the QuickTime method, and the two exceptions a bundled Python app needs), notarises it with Apple, staples the
+ticket, and builds a signed, notarised, stapled `.dmg`. Repository secrets (Settings -> Secrets and variables ->
+Actions):
+
+| Secret | What |
+| --- | --- |
+| `MACOS_CERTIFICATE` | the Developer ID Application certificate + private key exported as `.p12`, base64 |
+| `MACOS_CERTIFICATE_PASSWORD` | the password chosen when exporting the `.p12` |
+| `APPLE_API_KEY` | contents of the App Store Connect API key file `AuthKey_XXXX.p8` |
+| `APPLE_API_KEY_ID` | that key's Key ID |
+| `APPLE_API_ISSUER_ID` | the Issuer ID shown above the keys list |
+
+Without them the build still works and warns that the Mac app is unsigned.
+
 ## Still to do
 
-* **Mac signing and notarisation** (Apple Developer Program): removes the "Open Anyway" step on first install.
+* Mac signing and notarisation is built in (see below) and switches on when the repository secrets exist.
 * **Code signing.** Builds are unsigned, so Windows SmartScreen shows "Windows protected your PC" on the first install
   (More info -> Run anyway). Silent in-app updates are not blocked by this. A code-signing certificate removes the warning.
 

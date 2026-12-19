@@ -154,14 +154,43 @@ jobs:
           /usr/libexec/PlistBuddy -c "Print :NSLocalNetworkUsageDescription" "$APP/Contents/Info.plist"
           /usr/libexec/PlistBuddy -c "Print :NSCameraUsageDescription" "$APP/Contents/Info.plist"
           H=$(find "$APP" -name atv-capture -type f | head -1); test -n "$H" && echo "helper: $H" && "$H" list --wait 1
-      - name: Pack .dmg (first install) and .zip (in-app updates)
+      - name: Pack .dmg (first install) and .zip (in-app updates) - signed and notarised when the Apple secrets are set
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
         run: |
           V="${{ needs.check.outputs.version }}"; A="${{ matrix.arch }}"
           APP="dist/Streaming Device Fleet Controller.app"
-          mkdir -p out dmg
-          ditto -c -k --sequesterRsrc --keepParent "$APP" "out/StreamingDeviceFleetController-macos-$A-$V.zip"
-          cp -R "$APP" dmg/ && ln -s /Applications dmg/Applications
-          hdiutil create -volname "Fleet Controller $V" -srcfolder dmg -ov -format UDZO "out/StreamingDeviceFleetController-macos-$A-$V.dmg"
+          ZIP="out/StreamingDeviceFleetController-macos-$A-$V.zip"
+          DMG="out/StreamingDeviceFleetController-macos-$A-$V.dmg"
+          mkdir -p out
+          if [ -n "$MACOS_CERTIFICATE" ] && [ -n "$APPLE_API_KEY" ]; then
+            echo "Apple Developer secrets found: signing with Developer ID and notarising"
+            KC="$RUNNER_TEMP/build.keychain-db"; KCPW=$(openssl rand -hex 16)
+            security create-keychain -p "$KCPW" "$KC"
+            security set-keychain-settings -lut 21600 "$KC"
+            security unlock-keychain -p "$KCPW" "$KC"
+            echo "$MACOS_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+            security import "$RUNNER_TEMP/cert.p12" -k "$KC" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+            rm -f "$RUNNER_TEMP/cert.p12"
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KCPW" "$KC" > /dev/null
+            security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+            export SIGN_IDENTITY=$(security find-identity -v -p codesigning "$KC" | grep "Developer ID Application" | head -1 | sed -E 's/.*"(.*)".*/\1/')
+            if [ -z "$SIGN_IDENTITY" ]; then echo "No 'Developer ID Application' certificate in MACOS_CERTIFICATE"; exit 1; fi
+            echo "Signing as: $SIGN_IDENTITY"
+            printf "%s" "$APPLE_API_KEY" > "$RUNNER_TEMP/AuthKey.p8"
+            export APPLE_API_KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
+            packaging/mac/sign_and_notarize.sh "$APP" "$ZIP" "$DMG" "Fleet Controller $V"
+            rm -f "$RUNNER_TEMP/AuthKey.p8"
+          else
+            echo "::warning::Apple Developer secrets are not set - the Mac app is NOT signed or notarised (macOS will block the first open)."
+            ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
+            mkdir -p dmg && cp -R "$APP" dmg/ && ln -s /Applications dmg/Applications
+            hdiutil create -volname "Fleet Controller $V" -srcfolder dmg -ov -format UDZO "$DMG"
+          fi
           cd out
           for f in *.zip *.dmg; do shasum -a 256 "$f" > "$f.sha256"; done
           ls -la
