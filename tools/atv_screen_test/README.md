@@ -17,6 +17,12 @@ with their names), searches the chosen one's ports 49152-65535 for RemotePairing
 address (the ports are searched again if the Apple TV restarted). The network must allow this computer to reach the
 Apple TV on TCP 7000 and 49152-65535.
 
+**Developer image (Apple TVs).** Screenshots and video need Apple's developer image on the Apple TV. The image
+pymobiledevice3 downloads is the iPhone/iPad one (its manifest lists no Apple TV boards; tvOS 27 rejects it with
+`invalid asset: ginf`). The tvOS image comes with Xcode: `/Library/Developer/DeveloperDiskImages/tvOS_DDI`. On a Mac
+with Xcode it is found automatically; elsewhere copy that folder next to the EXE, into the results folder, or pick it
+when asked. It stays on the Apple TV until it restarts.
+
 ## Licence
 
 This tool bundles [pymobiledevice3](https://github.com/doronz88/pymobiledevice3), which is GPL-3.0-or-later, so this

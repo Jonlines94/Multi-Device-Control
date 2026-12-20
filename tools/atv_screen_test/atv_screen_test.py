@@ -34,7 +34,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-TOOL_VERSION = "1.3.0"
+TOOL_VERSION = "1.4.0"
 TITLE = "Apple TV Screen Test"
 SCREENSHOT_SECONDS = 20
 N = 5 if sys.platform == "darwin" else 4      # number of steps shown
@@ -70,6 +70,9 @@ class Ui:
 
     def ask_text(self, title: str, text: str, initial: str = "") -> str:
         return initial
+
+    def ask_folder(self, title: str) -> str:
+        return ""
 
     def finished(self, ok: bool) -> None:
         pass
@@ -223,6 +226,10 @@ class TkUi(Ui):
         from tkinter import simpledialog
         value = self.modal(lambda: simpledialog.askstring(title, text, initialvalue=initial, parent=self.root))
         return (value or "").strip()
+
+    def ask_folder(self, title: str) -> str:
+        from tkinter import filedialog
+        return self.modal(lambda: filedialog.askdirectory(title=title, parent=self.root, mustexist=True)) or ""
 
     def finished(self, ok: bool) -> None:
         def done() -> None:
@@ -650,7 +657,7 @@ async def pair_by_address(before: set[str]) -> str:
     new = sorted(after - before) or ([identifier] if identifier in after else [])
     if not new:
         raise Stop("Pairing did not complete. Start the test again and type the PIN shown on the TV.")
-    save_address(new[0], host, [p for p, _ in ports], name)
+    save_address(new[0], host, [49152] + [p for p, _ in ports], name)
     note(f"Paired with: {label}")
     return new[0]
 
@@ -688,7 +695,8 @@ async def connect(record: str):
     opened = None
     if saved and saved.get("host"):
         host = saved["host"]
-        opened = await _tunnel_by_address(record, host, list(saved.get("ports") or []))
+        first = [49152] + [p for p in (saved.get("ports") or []) if p != 49152]   # 49152 is the usual one
+        opened = await _tunnel_by_address(record, host, first)
         if opened is None:   # the ports change when the Apple TV restarts: search again
             found = [p for p, _ in await remotepairing_ports(host)]
             opened = await _tunnel_by_address(record, host, [p for p in found if p not in (saved.get("ports") or [])]
@@ -703,7 +711,7 @@ async def connect(record: str):
             say("The Apple TV did not answer automatically (normal on another VLAN).")
             host, name = await ask_for_host("The Apple TV did not answer automatically.")
             found = [p for p, _ in await remotepairing_ports(host)]
-            opened = await _tunnel_by_address(record, host, found)
+            opened = await _tunnel_by_address(record, host, sorted(found, key=lambda p: p != 49152))
             if opened is not None:
                 save_address(record, host, found, name)
     if opened is None:
@@ -721,18 +729,124 @@ def services(rsd) -> set[str]:
     return set(((rsd.peer_info or {}).get("Services") or {}).keys())
 
 
-async def ensure_developer_image(rsd) -> None:
-    """Screen capture and video need Apple's Developer Disk Image mounted (downloaded automatically)."""
-    need = {"com.apple.coredevice.screencaptureservice", "com.apple.coredevice.displayservice"}
-    if need & services(rsd):
-        return
-    say("Preparing the Apple TV (downloads Apple's developer image once, about a minute)...")
+DDI_SERVICES = {"com.apple.coredevice.screencaptureservice", "com.apple.coredevice.displayservice"}
+TVOS_DDI_FOLDER = "tvOS_DDI"
+
+
+def _is_apple_tv(rsd) -> bool:
+    return str(getattr(rsd, "product_type", "") or "").startswith("AppleTV")
+
+
+def _restore_dir(folder: Path) -> Optional[Path]:
+    """The DDI 'Restore' folder (the one holding BuildManifest.plist) at or under `folder`, if it is there."""
+    if not folder.is_dir():
+        return None
+    for candidate in (folder, folder / "Restore", folder / TVOS_DDI_FOLDER, folder / TVOS_DDI_FOLDER / "Restore"):
+        if (candidate / "BuildManifest.plist").is_file():
+            return candidate
+    for manifest in list(folder.glob("*/BuildManifest.plist")) + list(folder.glob("*/*/BuildManifest.plist")):
+        return manifest.parent
+    return None
+
+
+def find_tvos_ddi() -> Optional[Path]:
+    """Apple's tvOS developer image, from Xcode on a Mac or a copied 'tvOS_DDI' folder near the test."""
+    places = [Path(os.environ["ATV_TVOS_DDI"])] if os.environ.get("ATV_TVOS_DDI") else []
+    places += [Path("/Library/Developer/DeveloperDiskImages/tvOS_DDI"),
+               Path(sys.executable).resolve().parent / TVOS_DDI_FOLDER, OUT_DIR / TVOS_DDI_FOLDER, OUT_DIR,
+               Path.home() / "Downloads" / TVOS_DDI_FOLDER, Path.home() / "Desktop" / TVOS_DDI_FOLDER]
+    xcode = Path("/Library/Developer/DeveloperDiskImages")
+    if xcode.is_dir():
+        places += [d for d in xcode.iterdir() if "tv" in d.name.lower()]
+    for place in places:
+        found = _restore_dir(place)
+        if found:
+            return found
+    return None
+
+
+async def refresh_services(rsd) -> None:
+    """A mounted image adds services; the RSD only lists what it saw at connect time, so ask again."""
+    from pymobiledevice3.remote.remote_service_discovery import RemoteServiceDiscoveryService
+    fresh = RemoteServiceDiscoveryService(rsd.service.address, open_connection=rsd.open_connection,
+                                          handshake_uuid=rsd.handshake_uuid)
     try:
-        from pymobiledevice3.services.mobile_image_mounter import auto_mount
-        await auto_mount(rsd)
-        note("Developer image: mounted")
+        await asyncio.wait_for(fresh.connect(), timeout=20)
+        rsd.peer_info = fresh.peer_info
+    finally:
+        try:
+            await asyncio.wait_for(fresh.close(), timeout=5)
+        except BaseException:  # noqa: BLE001
+            pass
+
+
+async def mount_from_folder(rsd, restore: Path) -> None:
+    """Install the developer image from an Xcode 'Restore' folder (cryptex on tvOS 27+, image mounter below)."""
+    import plistlib
+    from packaging.version import Version
+    if Version(rsd.product_version) >= Version("26.4"):
+        from pymobiledevice3.services.cryptexd import CryptexdService
+        try:
+            await CryptexdService(rsd).auto_install_ddi(restore)
+            return
+        except Exception as exc:  # noqa: BLE001
+            if Version(rsd.product_version) >= Version("27.0"):
+                raise
+            logging.info("cryptex install failed, trying the image mounter: %r", exc)
+    from pymobiledevice3.services.mobile_image_mounter import PersonalizedImageMounter
+    manifest = plistlib.loads((restore / "BuildManifest.plist").read_bytes())
+    ident = next(i for i in manifest["BuildIdentities"] if "PersonalizedDMG" in i.get("Manifest", {}))
+    dmg = restore / ident["Manifest"]["PersonalizedDMG"]["Info"]["Path"]
+    trust = restore / ident["Manifest"]["LoadableTrustCache"]["Info"]["Path"]
+    async with PersonalizedImageMounter(lockdown=rsd) as mounter:
+        await mounter.mount(dmg, restore / "BuildManifest.plist", trust)
+
+
+async def ensure_developer_image(rsd) -> None:
+    """Screen capture and video need Apple's developer image on the Apple TV (it stays until the TV restarts)."""
+    if DDI_SERVICES & services(rsd):
+        note("Developer image: already on the Apple TV")
+        return
+    errors = []
+    if _is_apple_tv(rsd):
+        # The image pymobiledevice3 downloads is the iPhone/iPad one: Apple TVs need the tvOS image from Xcode.
+        restore = find_tvos_ddi()
+        if restore is None:
+            pick = await in_thread(
+                UI.yes_no, "Apple's tvOS developer image",
+                "Screenshots and video need Apple's tvOS developer image on the Apple TV. It comes with Xcode on a "
+                "Mac (folder /Library/Developer/DeveloperDiskImages/tvOS_DDI).\n\n"
+                "Yes = choose the copied tvOS_DDI folder now\nNo = carry on without it")
+            if pick:
+                chosen = await in_thread(UI.ask_folder, "Choose the tvOS_DDI folder")
+                restore = _restore_dir(Path(chosen)) if chosen else None
+                if chosen and restore is None:
+                    note(f"Developer image: {chosen} does not contain a BuildManifest.plist")
+        if restore is not None:
+            say(f"Installing Apple's tvOS developer image from {restore} (about a minute)...")
+            try:
+                await mount_from_folder(rsd, restore)
+                note(f"Developer image: installed from {restore}")
+            except Exception as exc:  # noqa: BLE001
+                logging.error("tvOS image install failed\n%s", traceback.format_exc())
+                errors.append(f"tvOS image from {restore}: {type(exc).__name__}: {exc}")
+        else:
+            errors.append("no tvOS developer image (the downloaded iPhone/iPad image does not fit Apple TVs)")
+    else:
+        say("Preparing the device (downloads Apple's developer image once, about a minute)...")
+        try:
+            from pymobiledevice3.services.mobile_image_mounter import auto_mount
+            await auto_mount(rsd)
+            note("Developer image: mounted (downloaded image)")
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"downloaded image: {type(exc).__name__}: {exc}")
+    for e in errors:
+        note(f"Developer image: could not be installed ({e})")
+    try:
+        await refresh_services(rsd)
     except Exception as exc:  # noqa: BLE001
-        note(f"Developer image: could not be mounted automatically ({type(exc).__name__}: {exc})")
+        logging.warning("could not refresh the service list: %r", exc)
+    note("Developer image services: " + ("available" if DDI_SERVICES & services(rsd) else "NOT available"))
 
 
 # ================================================================== step 3: screenshots
@@ -980,6 +1094,11 @@ def selftest(result_file: Optional[str]) -> int:
         assert _manual_pairing_service_class().__name__ == "AddressPairing"
         address_book_path()
         lines.append("address entry ok")
+        import pymobiledevice3.services.cryptexd  # noqa: F401
+        from pymobiledevice3.remote.remote_service_discovery import RemoteServiceDiscoveryService  # noqa: F401
+        from pymobiledevice3.services.mobile_image_mounter import PersonalizedImageMounter  # noqa: F401
+        assert _restore_dir(Path(sys.executable).parent / "no-such-folder") is None
+        lines.append("tvOS image loader ok")
         list(iter_remote_paired_identifiers())
         try:   # exercises the Bonjour stack; a host without IPv6 networking is not a packaging fault
             found = asyncio.run(browse_remotepairing_manual_pairing(timeout=1))
