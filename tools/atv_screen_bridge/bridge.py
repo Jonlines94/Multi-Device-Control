@@ -1,0 +1,323 @@
+"""Apple TV Screen Bridge - the Fleet Controller's helper for Apple TV screen pictures (GPL-3.0).
+
+A separate program (it bundles pymobiledevice3, which is GPL-3.0). The controller starts it, talks to it over
+stdin / stdout with one JSON object per line, and never links to it. Each run serves ONE Apple TV (the userspace
+network stack is one tunnel per process).
+
+    bridge pair  --host IP                      find the pairing port, ask for the PIN, pair (once per Apple TV)
+    bridge snap  --host IP --record ID --ddi DIR [--interval S] [--width W]
+                                                keep a connection open, send a small JPEG still every S seconds
+    bridge live  --host IP --record ID --ddi DIR --port N
+                                                serve the live picture (tvOS 27+) at http://127.0.0.1:N/
+    bridge --selftest FILE                      used by the build
+
+Events on stdout (one per line): {"event": "status"|"need_pin"|"paired"|"connected"|"frame"|"live"|"error", ...}
+A "frame" carries the JPEG as base64 ("jpeg") - pictures are never written to disk. The bridge exits when its
+stdin closes, so it never outlives the controller. Protected video arrives black (never bypassed).
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import base64
+import builtins
+import io
+import json
+import logging
+import os
+import sys
+import threading
+import time
+import traceback
+from pathlib import Path
+from typing import Any, Optional
+
+import atvlink as L
+
+BRIDGE_VERSION = "1.0.0"
+_out_lock = threading.Lock()
+
+
+def emit(event: str, **fields: Any) -> None:
+    line = json.dumps({"event": event, **fields}, separators=(",", ":"))
+    with _out_lock:
+        sys.stdout.write(line + "\n")
+        sys.stdout.flush()
+
+
+def _status(text: str = "") -> None:
+    if text:
+        logging.info("status: %s", text)
+        emit("status", text=text)
+
+
+L.say = _status
+L.note = _status
+
+
+class Stop(Exception):
+    """Ends the run with a message for the operator."""
+
+
+def watch_stdin(on_eof) -> None:
+    """The controller closing our stdin means: stop now."""
+    def run() -> None:
+        try:
+            for _ in sys.stdin:
+                pass
+        except Exception:  # noqa: BLE001
+            pass
+        on_eof()
+    threading.Thread(target=run, name="stdin-watch", daemon=True).start()
+
+
+# ------------------------------------------------------------------------------------------------ pair
+async def pair(host: str) -> None:
+    from pymobiledevice3.exceptions import RemotePairingCompletedError
+    from pymobiledevice3.pair_records import iter_remote_paired_identifiers
+
+    before = set(iter_remote_paired_identifiers())
+    ports = await L.remotepairing_ports(host)
+    if not ports:
+        raise Stop("THE APPLE TV HAS NO PAIRING PORT OPEN - OPEN SETTINGS > REMOTES AND DEVICES > REMOTE APP AND "
+                   "DEVICES ON IT, THEN TRY AGAIN")
+
+    def ask_pin(prompt: str = "") -> str:
+        emit("need_pin")
+        line = sys.stdin.readline()
+        if not line:
+            raise Stop("PAIRING CANCELLED")
+        return line.strip()
+
+    builtins.input = ask_pin  # type: ignore[assignment]   (pymobiledevice3 asks for the PIN with input())
+    cls = L._manual_pairing_service_class()
+    identifier, name, last = "", "", ""
+    for port, peer in ports:
+        service = cls(peer.get("identifier") or "unknown", host, port, connect_timeout=5)
+        try:
+            await service.open_stream()
+            async with service:
+                try:
+                    await service.connect(autopair=True)
+                except RemotePairingCompletedError:
+                    pass
+            identifier = service.remote_identifier
+            name = str((getattr(service, "handshake_info", None) or {}).get("peerDeviceInfo", {}).get("name") or "")
+            break
+        except Stop:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            last = f"{type(exc).__name__}: {exc}"
+            logging.warning("pairing on %s:%s failed: %s", host, port, last)
+    after = set(iter_remote_paired_identifiers())
+    new = sorted(after - before) or ([identifier] if identifier in after else [])
+    if not new:
+        raise Stop("PAIRING DID NOT COMPLETE - CHECK THE PIN AND TRY AGAIN" + (f" ({last})" if last else ""))
+    L.save_address(new[0], host, [49152] + [p for p, _ in ports], name)
+    emit("paired", record=new[0], name=name)
+
+
+# ------------------------------------------------------------------------------------------------ connect
+async def connect(host: str, record: str):
+    from pymobiledevice3.pair_records import iter_remote_paired_identifiers
+    if record not in set(iter_remote_paired_identifiers()):
+        raise Stop("THIS COMPUTER IS NOT PAIRED WITH THE APPLE TV FOR SCREEN VIEW - PAIR IT FIRST")
+    saved = L.load_addresses().get(record) or {}
+    first = [49152] + [p for p in (saved.get("ports") or []) if p != 49152]
+    opened = await L._tunnel_by_address(record, host, first)
+    if opened is None:      # the ports change when the Apple TV restarts: search again
+        found = [p for p, _ in await L.remotepairing_ports(host)]
+        opened = await L._tunnel_by_address(record, host, sorted(found, key=lambda p: p != 49152))
+        if opened is not None:
+            L.save_address(record, host, found, saved.get("name", ""))
+    if opened is None:
+        raise Stop("THE APPLE TV DID NOT ANSWER - CHECK IT IS ON AND THAT THIS COMPUTER CAN REACH IT "
+                   "(TCP 49152-65535)")
+    tunnel, rsd = opened
+    props = (rsd.peer_info or {}).get("Properties", {})
+    emit("connected", tvos=str(rsd.product_version), model=str(props.get("ProductType", "")),
+         name=str(props.get("DeviceName") or ""))
+    return tunnel, rsd
+
+
+async def ensure_image(rsd, ddi: str) -> None:
+    """Put Apple's tvOS developer image on the Apple TV if it is not there (it goes away when the TV restarts)."""
+    if L.DDI_SERVICES & L.services(rsd):
+        return
+    restore = L._restore_dir(Path(ddi)) if ddi else None
+    if restore is None:
+        raise Stop("THE TVOS DEVELOPER IMAGE FOLDER IS NOT SET OR NOT VALID (CHOOSE THE tvOS_DDI FOLDER IN THE "
+                   "SCREEN CAPTURE LAB)")
+    _status(f"Installing Apple's tvOS developer image {L._ddi_build(restore)}...")
+    try:
+        await L.mount_from_folder(rsd, restore)
+    except Exception as exc:  # noqa: BLE001
+        if "AlreadyMounted" not in type(exc).__name__ and "already" not in str(exc).lower():
+            raise
+        from pymobiledevice3.services.mobile_image_mounter import remove_personalized_ddi
+        _status("Replacing an older developer image...")
+        await remove_personalized_ddi(rsd)
+        await L.mount_from_folder(rsd, restore)
+    await L.refresh_services(rsd)
+    if not L.DDI_SERVICES & L.services(rsd):
+        raise Stop(f"THE DEVELOPER IMAGE {L._ddi_build(restore)} DOES NOT PROVIDE SCREEN CAPTURE - USE THE IMAGE "
+                   "FROM XCODE 27 OR LATER")
+
+
+async def close_tunnel(tunnel) -> None:
+    try:
+        await asyncio.wait_for(tunnel.aclose(), timeout=5)
+    except BaseException:  # noqa: BLE001
+        pass
+
+
+# ------------------------------------------------------------------------------------------------ snap
+def to_jpeg(png: bytes, width: int) -> tuple[bytes, int, int]:
+    from PIL import Image
+    with Image.open(io.BytesIO(png)) as im:
+        im = im.convert("RGB")
+        if width and im.width > width:
+            im = im.resize((width, max(1, round(im.height * width / im.width))), Image.Resampling.BILINEAR)
+        buf = io.BytesIO()
+        im.save(buf, "JPEG", quality=78)
+        return buf.getvalue(), im.width, im.height
+
+
+async def snap(host: str, record: str, ddi: str, interval: float, width: int, stop: threading.Event) -> None:
+    from pymobiledevice3.remote.core_device.screen_capture_service import ScreenCaptureService
+    tunnel, rsd = await connect(host, record)
+    try:
+        await ensure_image(rsd, ddi)
+        async with ScreenCaptureService(rsd) as svc:
+            while not stop.is_set():
+                t0 = time.perf_counter()
+                png = (await svc.capture_screenshot())["image"]
+                ms = round((time.perf_counter() - t0) * 1000)
+                jpeg, w, h = await asyncio.to_thread(to_jpeg, png, width)
+                emit("frame", jpeg=base64.b64encode(jpeg).decode(), width=w, height=h, ms=ms, png_bytes=len(png))
+                wait = max(0.5, interval - (time.perf_counter() - t0))
+                end = time.monotonic() + wait
+                while not stop.is_set() and time.monotonic() < end:
+                    await asyncio.sleep(0.25)
+    finally:
+        await close_tunnel(tunnel)
+
+
+# ------------------------------------------------------------------------------------------------ live
+async def live(host: str, record: str, ddi: str, port: int, stop: threading.Event) -> None:
+    from packaging.version import Version
+    from pymobiledevice3.remote.core_device.screen_stream import ScreenStreamServer
+    tunnel, rsd = await connect(host, record)
+    try:
+        if Version(str(rsd.product_version)) < Version("27.0"):
+            raise Stop(f"LIVE VIDEO NEEDS TVOS 27 OR LATER (THIS APPLE TV RUNS {rsd.product_version})")
+        await ensure_image(rsd, ddi)
+        if "com.apple.coredevice.displayservice" not in L.services(rsd):
+            raise Stop("THE APPLE TV DOES NOT OFFER LIVE VIDEO (DISPLAY SERVICE MISSING)")
+        loop = asyncio.get_running_loop()
+
+        def _no_signals(*_a: Any, **_k: Any) -> None:   # the server's Ctrl+C handlers are not wanted here
+            raise NotImplementedError
+        loop.add_signal_handler = _no_signals  # type: ignore[method-assign]
+        server = ScreenStreamServer(rsd, bind="127.0.0.1", http_port=port, audio_default_on=False)
+        task = asyncio.create_task(server.serve())
+        t0 = time.perf_counter()
+        announced = False
+        while not stop.is_set() and not task.done():
+            if not announced and (getattr(server, "_rtp_frames_received", 0) > 0 or time.perf_counter() - t0 > 3):
+                emit("live", url=f"http://127.0.0.1:{port}/", started_s=round(time.perf_counter() - t0, 1))
+                announced = True
+            await asyncio.sleep(0.25)
+        if task.done() and task.exception() is not None:
+            raise task.exception()  # type: ignore[misc]
+        task.cancel()
+        try:
+            await asyncio.wait_for(task, timeout=6)
+        except BaseException:  # noqa: BLE001
+            pass
+    finally:
+        await close_tunnel(tunnel)
+
+
+# ------------------------------------------------------------------------------------------------ main
+def selftest(result_file: Optional[str]) -> int:
+    lines = []
+    try:
+        import importlib.resources
+
+        import PIL  # noqa: F401
+        import pmd_pytcp  # noqa: F401
+        import pymobiledevice3.remote.core_device.screen_capture_service  # noqa: F401
+        import pymobiledevice3.remote.core_device.screen_stream  # noqa: F401
+        import pymobiledevice3.remote.userspace_tunnel  # noqa: F401
+        import pymobiledevice3.services.cryptexd  # noqa: F401
+        from pymobiledevice3.pair_records import iter_remote_paired_identifiers
+        res = [f.name for f in importlib.resources.files("pymobiledevice3.resources").iterdir()]
+        assert "serve_web" in res, f"live viewer files missing: {res}"
+        list(iter_remote_paired_identifiers())
+        L.address_book_path()
+        from PIL import Image
+        buf = io.BytesIO()
+        Image.new("RGB", (3840, 2160), (10, 20, 30)).save(buf, "PNG")
+        jpeg, w, h = to_jpeg(buf.getvalue(), 640)
+        assert (w, h) == (640, 360) and jpeg[:2] == b"\xff\xd8", (w, h)
+        lines += [f"bridge {BRIDGE_VERSION}", f"viewer resources: {len(res)}", "jpeg ok", "selftest ok"]
+        code = 0
+    except Exception:  # noqa: BLE001
+        lines.append("selftest FAILED\n" + traceback.format_exc())
+        code = 1
+    text = "\n".join(lines)
+    if result_file:
+        Path(result_file).write_text(text, encoding="utf-8")
+    else:
+        print(text)
+    return code
+
+
+def main(argv: Optional[list] = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == ["--selftest"]:
+        return selftest(argv[1] if len(argv) > 1 else None)
+    if argv[:1] == ["--version"]:
+        print(BRIDGE_VERSION)
+        return 0
+    p = argparse.ArgumentParser(prog="atv-screen-bridge")
+    p.add_argument("command", choices=["pair", "snap", "live"])
+    p.add_argument("--host", required=True)
+    p.add_argument("--record", default="")
+    p.add_argument("--ddi", default="")
+    p.add_argument("--interval", type=float, default=15.0)
+    p.add_argument("--width", type=int, default=640)
+    p.add_argument("--port", type=int, default=0)
+    p.add_argument("--log", default="")
+    a = p.parse_args(argv)
+    if a.log:
+        logging.basicConfig(filename=a.log, level=logging.INFO, force=True,
+                            format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    stop = threading.Event()
+    if a.command != "pair":
+        watch_stdin(stop.set)
+    try:
+        if a.command == "pair":
+            asyncio.run(pair(a.host))
+        elif a.command == "snap":
+            asyncio.run(snap(a.host, a.record, a.ddi, max(2.0, a.interval), a.width, stop))
+        else:
+            asyncio.run(live(a.host, a.record, a.ddi, a.port, stop))
+        return 0
+    except Stop as exc:
+        emit("error", message=str(exc))
+        return 2
+    except Exception as exc:  # noqa: BLE001
+        logging.error("bridge failed\n%s", traceback.format_exc())
+        emit("error", message=f"{type(exc).__name__}: {exc}"[:400])
+        return 1
+
+
+if __name__ == "__main__":
+    if os.environ.get("PYTHONUNBUFFERED") is None:
+        try:
+            sys.stdout.reconfigure(line_buffering=True)  # type: ignore[attr-defined]
+        except Exception:  # noqa: BLE001
+            pass
+    sys.exit(main())

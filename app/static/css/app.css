@@ -1457,6 +1457,7 @@ body.wall-mode .wtile.empty { border-color: #14171b; }
 .wsrc { position: absolute; left: 4px; bottom: 3px; z-index: 2; font: 600 clamp(6.5px, 2.7cqw, 9px)/1 var(--font); letter-spacing: .08em; color: #cfe9f5; background: rgba(5, 7, 9, .72); padding: 2px 4px; border-radius: 2px; display: none; }
 .wtile.has-frame .wsrc { display: block; }
 .wx-frame { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; z-index: 1; }
+.wx-live { border: 0; z-index: 2; }
 .wx-src { position: absolute; left: 8px; bottom: 8px; z-index: 2; font: 600 10.5px/1 var(--font); letter-spacing: .1em; color: #cfe9f5; background: rgba(5, 7, 9, .75); padding: 4px 6px; border-radius: 2px; }
 .wx-wait { z-index: 0; }
 .wall-exit { text-transform: uppercase; }

@@ -62,12 +62,13 @@ function paintFrame(t, id, m) {
   if (!img) return;
   if (m && m.seq > 0) {
     if (W.seqs[id] !== m.seq) { W.seqs[id] = m.seq; img.src = `/api/screen-sources/${id}/frame?seq=${m.seq}`; }
-    const stale = m.age_s != null && m.age_s > 6;
+    const stale = m.age_s != null && m.age_s > (m.stale_after_s || 6);
     t.classList.toggle('has-frame', true); t.classList.toggle('stale', stale);
-    if (tag) tag.textContent = stale ? 'NO SIGNAL' : `${(m.source || '').replace('network_video', 'NETWORK VIDEO').replace('appletv', 'APPLE TV').toUpperCase()} · ${m.width}×${m.height} · ${m.fps} FPS`;
+    if (tag) tag.textContent = stale ? 'NO SIGNAL' : m.source === 'apple_live' ? `APPLE TV · STILL EVERY ${m.still_every_s || 15} S`
+      : `${(m.source || '').replace('network_video', 'NETWORK VIDEO').replace('appletv', 'APPLE TV').toUpperCase()} · ${m.width}×${m.height} · ${m.fps} FPS`;
   } else {
     t.classList.remove('has-frame', 'stale');
-    if (msg) msg.textContent = m && m.error ? m.error : m ? 'CONNECTING…' : 'WAITING FOR SOURCE';
+    if (msg) msg.textContent = m && m.error ? m.error : m && m.note ? m.note.toUpperCase() : m ? 'CONNECTING…' : 'WAITING FOR SOURCE';
   }
 }
 function setWall(wall) {

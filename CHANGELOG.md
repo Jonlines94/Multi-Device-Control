@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.18.0 - Apple TV live screen (Windows and Mac)
+* NEW screen source **Apple TV live (tvOS 27, Screen Bridge)** - proven on a real Apple TV 4K (tvOS 27.2.1) across
+  VLANs from a Mac on Wi-Fi: connected in about 1 second, live video at ~56 frames per second while moving.
+  * **Screen Wall**: a still picture of each Apple TV every 15 seconds (a full 4K screenshot is 9-23 MB, so not
+    more often). **Expanded view**: the live picture, inside the controller window.
+  * Set it up in **Screen Capture Lab**: choose the source *Apple TV live*, choose Apple's **tvOS developer image**
+    folder once (the `tvOS_DDI` folder from Xcode 27, build 27xxx or later - it is copied into the controller's
+    data folder), then **Pair this Apple TV** with the PIN shown on the TV (once per Apple TV).
+  * The developer image goes away when an Apple TV restarts; the controller puts it back by itself.
+  * Works across VLANs: the Apple TV is reached by its IP address (no Bonjour needed). The controller computer must
+    reach the Apple TVs on TCP 49152-65535.
+  * Needs tvOS 27 or later. Protected video (films in Apple TV, Netflix...) shows black - by design.
+* The work is done by a separate helper program, **Apple TV Screen Bridge** (`tools/atv_screen_bridge`, GPL-3.0
+  because it includes pymobiledevice3). It installs and updates with the controller; the controller only starts it
+  and exchanges text messages with it.
+* Tests: `tests/test_atvbridge0180.py`.
+
 ## 0.17.3 - Check for updates from the sidebar
 * A **Check for updates** button (with the version you are on) is now always in the sidebar, above the status
   line. It checks at once: if a new version exists the update window opens, otherwise it says you are up to date.

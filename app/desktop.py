@@ -192,6 +192,14 @@ def main(argv: list[str] | None = None) -> int:
                 server.should_exit = True
                 engine.join(15)
                 return 2
+        if os.environ.get("ATVFC_REQUIRE_BRIDGE"):   # the build checks the Apple TV Screen Bridge is found
+            from app.services import atv_bridge
+            ok, why = atv_bridge.available()
+            print(f"screen bridge: {'ok ' + ' '.join(atv_bridge.helper_command() or []) if ok else why}")
+            if not ok:
+                server.should_exit = True
+                engine.join(15)
+                return 3
         server.should_exit = True
         engine.join(15)
         return 0 if h and h.get("ok") else 1

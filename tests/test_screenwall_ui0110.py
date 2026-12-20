@@ -26,7 +26,8 @@ def test_no_emoji_no_browser_storage_for_assignments_no_live_claims(name):
     s = src(name)
     assert not re.search("[\U0001F300-\U0001FAFF☀-➿]", s)           # no emoji
     assert "localStorage" not in s                                              # assignments live in the database
-    assert not re.search(r"\bLIVE\b|MIRROR", s)                                # never claims live or mirroring
+    # never claims live or mirroring - except the Apple TV live picture (0.18.0), which is real and proven on hardware
+    assert not re.search(r"\bLIVE\b|MIRROR", re.sub(r"APPLE TV LIVE|Apple TV live", "", s))
     if name not in ("screenwall.js", "wallexpand.js"):                          # only these two poll frames, one timer each
         assert "setInterval" not in s
 

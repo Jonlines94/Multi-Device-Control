@@ -4,6 +4,7 @@ The Screen Wall never fakes a picture. A tile shows only what a ScreenSource gen
 
   NetworkVideoScreenSource   WORKING (0.12.0). A legitimate network preview (HTTP snapshot, MJPEG, RTSP, HLS, SRT)
                              associated with a device - e.g. the preview output of an AV distribution system.
+  AppleLiveScreenSource      PROVEN (0.18.0). Apple TV Screen Bridge helper: wall stills + live view, tvOS 27+.
   AppleTVScreenSource        IMPLEMENTED, NOT PROVEN ON HARDWARE. Opt-in (APPLE_NATIVE): paired RemotePairing tunnel +
                              CoreDevice screenshot, via an EXTERNALLY installed pymobiledevice3 (GPLv3, not bundled).
   GoogleTVScreenSource       no native route compatible with the product rules exists; reports that and why.
@@ -330,6 +331,59 @@ class AppleTVScreenSource(FrameSource):
                                         lambda: max(0.2, min(float(_cfg(self.device).get("fps") or 1.0), 2.0)))
 
 
+class AppleLiveScreenSource(FrameSource):
+    """Apple TV through the Apple TV Screen Bridge (0.18.0) - PROVEN ON HARDWARE (tvOS 27.2.1, across VLANs).
+    TILE quality: a small JPEG still every few seconds (Apple's screenshot service). EXPANDED quality: the live
+    HEVC picture, served by the helper on 127.0.0.1 and shown by the expanded view (`live_url`)."""
+
+    name = "apple_live"
+
+    def __init__(self, device: Dict[str, Any]) -> None:
+        super().__init__(device)
+        self._live_url = ""
+        self._note = ""
+
+    def get_capabilities(self) -> ScreenCapabilities:
+        from app.services import atv_bridge
+        ok, why = atv_bridge.ready(self.device)
+        if not ok:
+            mode = SourceMode.METADATA_ONLY if "PAIR" in why else SourceMode.UNAVAILABLE
+            return ScreenCapabilities(mode=mode, source=self.name, reason=why)
+        return ScreenCapabilities(mode=SourceMode.LIVE_STREAM, live_stream=True, snapshot=True, source=self.name,
+                                  reason="APPLE TV LIVE (SCREEN BRIDGE)")
+
+    def _status_note(self, text: str) -> None:
+        self._note = text
+
+    def _run(self) -> None:
+        from app.services import atv_bridge
+        quality = self._quality
+        same = lambda: self._quality is quality   # noqa: E731 - a quality change restarts in the other mode
+        try:
+            if quality is StreamQuality.EXPANDED:
+                def got(url: str) -> None:
+                    self._live_url, self._status, self._error = url, "STREAMING", ""
+                try:
+                    atv_bridge.run_live(self.device, got, self._stop, same, self._status_note)
+                finally:
+                    self._live_url = ""
+            else:
+                atv_bridge.run_snap(self.device, self._publish, self._stop, same, on_status=self._status_note)
+        except atv_bridge.BridgeError as exc:
+            raise nv.SourceError(str(exc)) from exc
+
+    def get_stream_info(self) -> Optional[Dict[str, Any]]:
+        info = super().get_stream_info() or {}
+        from app.services import atv_bridge
+        info["live_url"] = self._live_url
+        info["note"] = self._note
+        info["still_every_s"] = atv_bridge.SNAP_INTERVAL_S
+        info["stale_after_s"] = atv_bridge.SNAP_INTERVAL_S * 3
+        if self._live_url:
+            info["state"] = "STREAMING"
+        return info
+
+
 class MacAirPlayScreenSource(FrameSource):
     """The QuickTime method (0.17.0): the Mac's AirPlay screen source for an Apple TV, through the bundled
     atv-capture helper. Mac app only. Live JPEG frames; protected video arrives black (expected)."""
@@ -415,6 +469,12 @@ def source_for_device(device: Dict[str, Any]) -> BaseScreenSource:
             src.REASON = "THE QUICKTIME METHOD IS FOR APPLE TV DEVICES ONLY"
             return src
         return MacAirPlayScreenSource(device)
+    if mode == "APPLE_LIVE":
+        if (device.get("provider") or APPLE_TV) != APPLE_TV:
+            src = MetadataScreenSource(device)
+            src.REASON = "APPLE TV LIVE IS FOR APPLE TV DEVICES ONLY"
+            return src
+        return AppleLiveScreenSource(device)
     if mode == "APPLE_NATIVE":
         if (device.get("provider") or APPLE_TV) != APPLE_TV:
             src = MetadataScreenSource(device)

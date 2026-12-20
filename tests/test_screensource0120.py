@@ -132,7 +132,7 @@ def test_default_is_auto_and_native_sources_are_honest(env):
     r = env.client.get(f"{S}/{a['id']}").json()
     assert r["source"]["mode"] == "AUTO" and r["capabilities"]["mode"] == "METADATA_ONLY"
     assert "NOT PROVEN" in r["capabilities"]["reason"]
-    assert r["modes"] == ["AUTO", "APPLE_NATIVE", "MAC_AIRPLAY", "GOOGLE_NATIVE", "NETWORK_VIDEO", "EXTERNAL_AV", "NONE"]
+    assert r["modes"] == ["AUTO", "APPLE_LIVE", "APPLE_NATIVE", "MAC_AIRPLAY", "GOOGLE_NATIVE", "NETWORK_VIDEO", "EXTERNAL_AV", "NONE"]
     assert env.client.put(f"{S}/{a['id']}", json={"mode": "NONE"}).status_code == 200
     assert env.client.get(f"{S}/{a['id']}").json()["capabilities"]["reason"] == "SCREEN SOURCE: NONE"
     # Apple native is opt-in and says what it needs; it never claims a picture it cannot deliver

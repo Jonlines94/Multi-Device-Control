@@ -40,6 +40,17 @@ It is not yet signed by Apple, so the first time: open it, then System Settings 
 When macOS asks to allow **Local Network** access, choose Allow - without it no TVs can be found. Updates then
 arrive in the app, as on Windows.
 
+## Apple TV live screen (0.18.0)
+Screen Capture Lab -> choose the Apple TV -> source **Apple TV live (tvOS 27, Screen Bridge)**:
+1. **Apple's tvOS developer image**: choose the `tvOS_DDI` folder taken from Xcode 27 (build 27xxx or later). On an
+   Intel Mac, which cannot run Xcode 27, extract it from the Xcode 27 download without installing:
+   `pkgutil --expand-full Xcode.app/Contents/Resources/Packages/XcodeSystemResources.pkg xsr`, open
+   `xsr/Payload/Library/Developer/CoreDevice/CandidateDDIs/tvOS_DDI.dmg` and copy its contents to a `tvOS_DDI` folder.
+2. **Pair this Apple TV**: on the Apple TV open Settings > Remotes and Devices > Remote App and Devices, press Pair,
+   type the PIN it shows.
+The Screen Wall then shows a still every 15 s; the expanded view shows the live picture. Needs tvOS 27+, and TCP
+49152-65535 from the controller to the Apple TVs. The helper is `tools/atv_screen_bridge` (GPL-3.0).
+
 ## Using it
 
 1. **Install and open** the application (today: double-click `START APPLE TV FLEET CONTROLLER.bat`;

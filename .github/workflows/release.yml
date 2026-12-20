@@ -73,9 +73,22 @@ jobs:
           pip install "pyinstaller>=6.10"
       - name: Build EXE
         run: pyinstaller --noconfirm --clean packaging/fleet_controller.spec
+      - name: Build the Apple TV Screen Bridge (separate GPL helper) and put it next to the EXE
+        run: |
+          python -m venv bridgevenv
+          bridgevenv\Scripts\python -m pip install --upgrade pip
+          bridgevenv\Scripts\pip install -r tools\atv_screen_bridge\requirements.txt "pyinstaller>=6.10"
+          bridgevenv\Scripts\pyinstaller --noconfirm --clean --distpath bridgedist --workpath bridgebuild tools\atv_screen_bridge\bridge.spec
+          if ($LASTEXITCODE -ne 0) { throw "bridge build failed" }
+          Copy-Item -Recurse bridgedist\atv-screen-bridge dist\StreamingDeviceFleetController\atv-screen-bridge
+          $b = "dist\StreamingDeviceFleetController\atv-screen-bridge\atv-screen-bridge.exe"
+          & $b --selftest bridge-selftest.txt
+          Get-Content bridge-selftest.txt
+          if (-not (Select-String -Path bridge-selftest.txt -Pattern "selftest ok" -Quiet)) { throw "bridge self-test failed" }
       - name: Smoke test - the built EXE must start its engine, and the window component must be bundled
         env:
           ATVFC_UPDATES: "0"
+          ATVFC_REQUIRE_BRIDGE: "1"
         run: |
           $dir = "dist\StreamingDeviceFleetController"
           $p = Start-Process "$dir\StreamingDeviceFleetController.exe" -ArgumentList "--headless-check" -Wait -PassThru
@@ -142,9 +155,26 @@ jobs:
           packaging/mac/build/atv-capture list --wait 1
       - name: Build the .app
         run: pyinstaller --noconfirm --clean packaging/fleet_controller.spec
+      - name: Build the Apple TV Screen Bridge (separate GPL helper) and put it inside the app
+        run: |
+          python -m venv bridgevenv
+          bridgevenv/bin/python -m pip install --upgrade pip
+          bridgevenv/bin/pip install -r tools/atv_screen_bridge/requirements.txt "pyinstaller>=6.10"
+          bridgevenv/bin/pyinstaller --noconfirm --clean --distpath bridgedist --workpath bridgebuild tools/atv_screen_bridge/bridge.spec
+          APP="dist/Streaming Device Fleet Controller.app"
+          B="$APP/Contents/Resources/atv-screen-bridge"
+          rm -rf "$B" && ditto bridgedist/atv-screen-bridge "$B"
+          # ad-hoc sign every native file of the helper, then re-seal the app (the release is not Developer ID signed)
+          find "$B" -type f \( -perm -u+x -o -name "*.so" -o -name "*.dylib" \) -print0 | while IFS= read -r -d '' f; do
+            if file "$f" | grep -q "Mach-O"; then codesign --force -s - "$f" 2>/dev/null || true; fi; done
+          codesign --force -s - "$APP"
+          codesign --verify --strict --verbose=2 "$APP" || echo "::warning::codesign verify reported a problem"
+          "$B/atv-screen-bridge" --selftest bridge-selftest.txt; cat bridge-selftest.txt
+          grep -q "selftest ok" bridge-selftest.txt
       - name: Smoke test - the built app must start its engine
         env:
           ATVFC_UPDATES: "0"
+          ATVFC_REQUIRE_BRIDGE: "1"
         run: |
           APP="dist/Streaming Device Fleet Controller.app"
           "$APP/Contents/MacOS/StreamingDeviceFleetController" --headless-check || {

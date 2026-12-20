@@ -1,0 +1,10 @@
+Apple TV Screen Bridge
+======================
+This helper program is licensed under the GNU General Public License version 3 (or later), because it includes
+pymobiledevice3 (https://github.com/doronz88/pymobiledevice3, GPL-3.0-or-later).
+
+Its complete source code is in the tools/atv_screen_bridge folder of
+https://github.com/Jonlines94/Multi-Device-Control
+
+It is a separate program. The Streaming Device Fleet Controller starts it and exchanges text messages with it over
+standard input and output; the controller does not include or link to it.

@@ -6,9 +6,9 @@ import { state } from './state.js';
 // SCREEN CAPTURE LAB: an engineering tool. Pick a managed device, set its SCREEN SOURCE, then try every
 // legitimate capture method that applies to it. A frame only counts as PASS after the engineer confirms it matches
 // what the physical device is showing. Nothing here generates or substitutes a picture.
-const L = { id: null, data: null, runs: [], busy: false, root: null, shown: null };
+const L = { id: null, data: null, runs: [], busy: false, root: null, shown: null, bridge: null, pair: null, pairTimer: null };
 
-const MODE_LABEL = { AUTO: 'Auto', APPLE_NATIVE: 'Apple native', MAC_AIRPLAY: 'Mac AirPlay (QuickTime method)', GOOGLE_NATIVE: 'Google native', NETWORK_VIDEO: 'Network video', EXTERNAL_AV: 'External AV', NONE: 'None' };
+const MODE_LABEL = { AUTO: 'Auto', APPLE_LIVE: 'Apple TV live (tvOS 27, Screen Bridge)', APPLE_NATIVE: 'Apple native', MAC_AIRPLAY: 'Mac AirPlay (QuickTime method)', GOOGLE_NATIVE: 'Google native', NETWORK_VIDEO: 'Network video', EXTERNAL_AV: 'External AV', NONE: 'None' };
 const STATUS_CLASS = { PASS: 'ok', FRAME_RECEIVED: 'info', FAIL: 'bad', FAIL_NOT_MATCHING: 'bad', NOT_SUPPORTED: 'warn', UNAVAILABLE: 'warn', INFO: 'info', NEEDS_SETUP: 'warn' };
 const NETWORK = ['NETWORK_VIDEO', 'EXTERNAL_AV'];
 
@@ -21,6 +21,7 @@ async function load() {
     L.data = await api.get(`/screen-lab/methods?device_id=${L.id}`);
     L.runs = L.data.runs || [];
     L.src = await api.get(`/screen-sources/${L.id}`);
+    L.bridge = L.data.device.provider === 'ANDROID_TV' ? null : await api.get(`/atv-bridge/status?device_id=${L.id}`).catch(() => null);
   } catch (e) { toast(e.message, 'error'); L.data = null; }
   draw();
 }
@@ -50,7 +51,8 @@ function sourceForm() {
     h('div', { class: 'field' }, h('label', { text: 'Stream address' }), addr, h('span', { class: 'hint', text: 'Do not put a user name or password in the address.' })),
     h('div', { class: 'row' }, h('div', { class: 'field' }, h('label', { text: 'User name' }), user), h('div', { class: 'field' }, h('label', { text: 'Password' }), pass)),
     h('div', { class: 'row' }, h('div', { class: 'field' }, h('label', { text: 'Expected device' }), label), h('div', { class: 'field' }, h('label', { text: 'Frames per second' }), fps)));
-  const sync = () => { netBox.style.display = NETWORK.includes(mode.value) ? '' : 'none'; };
+  const liveBox = bridgeBox();
+  const sync = () => { netBox.style.display = NETWORK.includes(mode.value) ? '' : 'none'; liveBox.style.display = mode.value === 'APPLE_LIVE' ? '' : 'none'; };
   mode.onchange = sync; sync();
   const ff = env.ffmpeg || {};
   const save = h('button', { class: 'btn primary', text: 'Save source' });
@@ -68,9 +70,73 @@ function sourceForm() {
   });
   return h('div', { class: 'lab-sec' }, h('h3', { text: 'Screen source' }),
     h('div', { class: 'field' }, h('label', { text: 'Source' }), mode),
-    netBox,
+    netBox, liveBox,
     h('div', { class: 'hint faint', text: ff.available ? 'FFmpeg found, RTSP, HLS and SRT are available.' : 'FFmpeg is not installed. HTTP snapshot and MJPEG work without it.' }),
     h('div', { class: 'row', style: 'gap:8px;margin-top:10px' }, save, test));
+}
+
+
+// APPLE TV LIVE (0.18.0): the Screen Bridge needs Apple's tvOS developer image folder (once) and a pairing per Apple TV.
+function bridgeBox() {
+  const b = L.bridge;
+  if (!b) return h('div', { class: 'hint faint', text: 'Apple TV live is for Apple TV devices.' });
+  const box = h('div', { class: 'lab-bridge' });
+  if (!b.available) { box.append(h('div', { class: 'lab-status bad', text: b.reason })); return box; }
+  const ddi = b.ddi || {};
+  const path = h('input', { type: 'text', value: ddi.ok ? '' : (ddi.path || ''), placeholder: 'Folder path, for example /Users/admin/Downloads/tvOS_DDI', autocomplete: 'off', spellcheck: 'false' });
+  const use = h('button', { class: 'btn small', text: 'Use this folder' });
+  const useFolder = (p) => busy(use, async () => {
+    try { const r = await api.post('/atv-bridge/ddi', { path: p, import_copy: true }); toast(`Developer image ${r.ddi.build} ready`, 'success'); await load(); } catch (e) { toast(e.message, 'error'); }
+  });
+  use.onclick = () => useFolder(path.value.trim());
+  const found = (b.candidates || []).filter((c) => c.ok && c.path !== ddi.path);
+  box.append(h('div', { class: 'field' }, h('label', { text: "Apple's tvOS developer image" }),
+    ddi.ok ? h('div', { class: 'lab-status ok', text: `Ready: build ${ddi.build}` }) : h('div', { class: 'lab-status warn', text: ddi.reason || 'Not chosen' }),
+    ddi.ok ? h('div', { class: 'hint faint', text: ddi.path }) : null,
+    ...found.map((c) => h('button', { class: 'btn small', style: 'margin-top:6px', text: `Use ${c.build} found in ${c.path}`, onclick: (e) => busy(e.currentTarget, () => useFolder(c.path)) })),
+    h('div', { class: 'row', style: 'gap:8px;margin-top:6px' }, path, use),
+    h('span', { class: 'hint', text: 'The tvOS_DDI folder taken from Xcode 27 (build 27xxx or later). It is copied into the controller\'s data folder.' })));
+  const dev = b.device || {};
+  const p = L.pair;
+  const pairBtn = h('button', { class: 'btn small', text: dev.paired ? 'Pair again' : 'Pair this Apple TV' });
+  pairBtn.onclick = () => busy(pairBtn, async () => {
+    try { L.pair = await api.post(`/atv-bridge/${L.id}/pair`, {}); pollPair(); draw(); } catch (e) { toast(e.message, 'error'); }
+  });
+  const forget = h('button', { class: 'btn small quiet', text: 'Forget pairing' });
+  forget.onclick = () => busy(forget, async () => { try { await api.del(`/atv-bridge/${L.id}/pair`); await load(); } catch (e) { toast(e.message, 'error'); } });
+  const pairArea = h('div', {});
+  if (p && p.device_id === L.id && !['PAIRED', 'ERROR'].includes(p.state)) {
+    if (p.state === 'NEED_PIN') {
+      const pin = h('input', { type: 'text', inputmode: 'numeric', placeholder: 'PIN on the TV', autocomplete: 'off', style: 'max-width:140px' });
+      const send = h('button', { class: 'btn small primary', text: 'Pair' });
+      send.onclick = () => busy(send, async () => { try { L.pair = await api.post(`/atv-bridge/pair/${p.session}/pin`, { pin: pin.value }); draw(); } catch (e) { toast(e.message, 'error'); } });
+      pin.onkeydown = (e) => { if (e.key === 'Enter') send.click(); };
+      pairArea.append(h('div', { class: 'row', style: 'gap:8px;margin-top:6px' }, pin, send));
+      setTimeout(() => pin.focus(), 0);
+    } else pairArea.append(h('div', { class: 'faint', style: 'margin-top:6px', text: (p.text || 'Searching for the Apple TV…') }));
+  } else if (p && p.device_id === L.id && p.state === 'ERROR') pairArea.append(h('div', { class: 'lab-status bad', style: 'margin-top:6px', text: p.text }));
+  box.append(h('div', { class: 'field' }, h('label', { text: 'Pairing for screen view' }),
+    dev.paired ? h('div', { class: 'lab-status ok', text: `Paired${dev.pairing && dev.pairing.name ? ` as ${dev.pairing.name}` : ''}${dev.pairing && dev.pairing.paired_at ? `, ${dev.pairing.paired_at.replace('T', ' ')}` : ''}` })
+      : h('div', { class: 'lab-status warn', text: 'Not paired' }),
+    h('div', { class: 'hint', text: `On the Apple TV open Settings, Remotes and Devices, Remote App and Devices, then press Pair. Apple TV ${dev.ip || '(no IP address on record)'}.` }),
+    h('div', { class: 'row', style: 'gap:8px;margin-top:6px' }, pairBtn, dev.paired ? forget : null), pairArea));
+  box.append(h('div', { class: 'hint faint', text: `Screen Wall: a still picture every ${b.still_every_s || 15} seconds. Expanded view: the live picture. Needs tvOS 27 or later. Protected video shows black.` }));
+  return box;
+}
+
+function pollPair() {
+  clearTimeout(L.pairTimer);
+  const step = async () => {
+    if (!L.pair || !L.root) return;
+    try {
+      const prev = L.pair.state;
+      L.pair = await api.get(`/atv-bridge/pair/${L.pair.session}`);
+      if (L.pair.state === 'PAIRED') { toast('Apple TV paired for screen view', 'success'); await load(); return; }
+      if (L.pair.state !== prev || L.pair.state === 'SEARCHING') draw();
+      if (L.pair.state !== 'ERROR') L.pairTimer = setTimeout(step, 1000);
+    } catch (e) { /* the session ended */ }
+  };
+  L.pairTimer = setTimeout(step, 1000);
 }
 
 function frameBox() {
@@ -158,5 +224,5 @@ export const screenLabPage = {
     L.id = hashId();
     await load();
   },
-  cleanup() { L.root = null; },
+  cleanup() { L.root = null; clearTimeout(L.pairTimer); },
 };
