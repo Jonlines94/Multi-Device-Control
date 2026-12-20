@@ -32,3 +32,13 @@ jobs:
           " $k
             echo "exit code $?"
           done
+      - name: the packaged helper (as shipped), with crash tracebacks
+        shell: bash {0}
+        run: |
+          pip install "pyinstaller>=6.10"
+          pyinstaller --noconfirm --clean --distpath bridgedist --workpath bridgebuild tools/atv_screen_bridge/bridge.spec > pyi.log 2>&1 || tail -40 pyi.log
+          B=bridgedist/atv-screen-bridge/atv-screen-bridge
+          export PYTHONFAULTHANDLER=1
+          echo "===== frozen selftest"; "$B" --selftest st.txt; echo "exit code $?"; cat st.txt
+          echo "===== frozen bench"; "$B" bench; echo "exit code $?"
+          echo "===== frozen bench vt only"; ATV_BRIDGE_DECODER=vt "$B" bench --width 640; echo "exit code $?"
