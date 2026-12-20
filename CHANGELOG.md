@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.19.0 - Live Screen Wall
+* **Screen Wall tiles can now be live**, not just stills: each Apple TV on *Apple TV live* streams a small live
+  picture (640 px, 6 frames per second by default) decoded by its Screen Bridge helper.
+* **Most tiles live at once** (default 9) - set it for the computer in use. Tiles over the limit show a still every
+  15 seconds and turn live by themselves when a place frees up. The expanded view is always live and does not count.
+* **Ask the Apple TVs for a smaller picture** (on by default): live tiles ask the Apple TV's encoder for 1280x720
+  instead of 4K, which would cut the decoding work about 9 times. This setting is NOT yet proven on tvOS: if an
+  Apple TV does not start that way, the helper starts it again at its normal size by itself. The tile's real source
+  size is recorded (`source_size`) so a test shows whether the Apple TV honoured it.
+* Each live tile shows its real frame rate ("APPLE TV LIVE - 6 FPS"). The wall refreshes faster only while a tile is
+  live. All tiles share the controller's normal address with short requests - no long-lived connection per tile, so
+  the browser's ~6-connection limit does not apply.
+* Settings: Screen Capture Lab -> any Apple TV on *Apple TV live* -> "Screen Wall": Live tiles, Most tiles live at
+  once, Tile frames per second, Ask for a smaller picture.
+* Tests: `tests/test_atvbridge0180.py` (live slots, the rest as stills, settings limits).
+
 ## 0.18.1 - Apple TV live view fixed
 * **The live picture no longer flashes black and white.** Two faults: the expanded view rebuilt its picture area
   every time a device's status updated (reloading the picture each time), and the controller's own security policy

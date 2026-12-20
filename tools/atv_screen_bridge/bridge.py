@@ -38,7 +38,7 @@ from typing import Any, Optional
 
 import atvlink as L
 
-BRIDGE_VERSION = "1.1.0"
+BRIDGE_VERSION = "1.2.0"
 _out_lock = threading.Lock()
 
 
@@ -229,12 +229,53 @@ def _free_port() -> int:
         return sock.getsockname()[1]
 
 
-async def video(host: str, record: str, ddi: str, fps: float, width: int, stop: threading.Event) -> None:
+_ORIG_VIDEO_BLOB = None
+
+
+def request_video_size(size: Optional[tuple[int, int]]) -> None:
+    """Ask the Apple TV's encoder for a smaller picture (VideoSettings f4/f5 = customVideoWidth/Height, field
+    numbers from pymobiledevice3's own notes). NOT PROVEN on tvOS: the caller falls back to the default size when the
+    stream does not start. None restores the original offer."""
+    global _ORIG_VIDEO_BLOB
+    import inspect
+    from pymobiledevice3.remote.core_device import media_stream_offer as mso
+    if _ORIG_VIDEO_BLOB is None:
+        _ORIG_VIDEO_BLOB = mso.build_media_blob_video
+    if size is None:
+        mso.build_media_blob_video = _ORIG_VIDEO_BLOB
+        return
+    w, h = size
+    orig = _ORIG_VIDEO_BLOB
+    sig = inspect.signature(orig)
+
+    def sized(*args: Any, **kwargs: Any) -> bytes:
+        b = sig.bind(*args, **kwargs)
+        b.apply_defaults()
+        a = b.arguments
+        settings = (
+            mso._tag(1, 0) + mso._varint_padded(a["session_id"], 5)
+            + mso._f_varint(2, 1 if a["allow_rtcp_fb"] else 0)
+            + mso._f_bytes(3, mso._codec_bank(a["hevc_payload_type"], a["hevc_features"], 1, res_pair_count=4))
+            + mso._f_bytes(3, mso._codec_bank(a["avc_payload_type"], a["avc_features"], 14, res_pair_count=2))
+            + mso._f_varint(4, w) + mso._f_varint(5, h)
+            + (mso._f_varint(6, a["tiles_per_frame"]) if a["tiles_per_frame"] != 1 else b"")
+            + mso._f_varint(7, 1 if a["ltrp_enabled"] else 0)
+            + mso._f_varint(8, 63)
+            + (mso._f_varint(10, 1) if a["fec_enabled"] else b"")
+            + (mso._f_varint(11, 1) if a["rtx_enabled"] else b"")
+            + mso._f_varint(12, 1))
+        return mso._build_top_level(settings_field=5, settings_body=settings, decoder_name=a["decoder_name"],
+                                    timestamp=a["timestamp"], bitrate_tiers=a["bitrate_tiers"])
+    mso.build_media_blob_video = sized
+
+
+async def video(host: str, record: str, ddi: str, fps: float, width: int, stop: threading.Event,
+                size: Optional[tuple[int, int]] = None) -> None:
     """The live picture decoded in this process: the device's HEVC stream -> VideoToolbox (Mac) or libav (Windows)
     -> newest frame -> JPEG at up to `fps`. Uses pymobiledevice3's VNC server for the stream and decoder; its VNC
-    port only listens on 127.0.0.1 and nothing connects to it."""
+    port only listens on 127.0.0.1 and nothing connects to it. `size` asks the Apple TV for a smaller picture (less
+    decoding for a live wall); if the stream does not start that way it is started again at the default size."""
     from packaging.version import Version
-    from pymobiledevice3.remote.core_device.vnc_server import VncStreamServer
     tunnel, rsd = await connect(host, record)
     try:
         if Version(str(rsd.product_version)) < Version("27.0"):
@@ -247,11 +288,35 @@ async def video(host: str, record: str, ddi: str, fps: float, width: int, stop: 
         def _no_signals(*_a: Any, **_k: Any) -> None:
             raise NotImplementedError
         loop.add_signal_handler = _no_signals  # type: ignore[method-assign]
-        server = VncStreamServer(rsd, bind="127.0.0.1", port=_free_port(), audio=False)
-        task = asyncio.create_task(server.serve())
-        t0 = time.perf_counter()
-        last, sent, announced = -1, 0, False
-        period = 1.0 / max(1.0, min(fps, 30.0))
+        if size:
+            request_video_size(size)
+            try:
+                if await _stream(rsd, fps, width, stop, first_frame_timeout=20, requested=size):
+                    return
+            except Stop:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                logging.warning("smaller video size %sx%s refused: %r", size[0], size[1], exc)
+            finally:
+                request_video_size(None)
+            if stop.is_set():
+                return
+            _status("The Apple TV did not accept the smaller size - using its normal size")
+        await _stream(rsd, fps, width, stop, first_frame_timeout=45, requested=None)
+    finally:
+        await close_tunnel(tunnel)
+
+
+async def _stream(rsd, fps: float, width: int, stop: threading.Event, first_frame_timeout: float,
+                  requested: Optional[tuple[int, int]]) -> bool:
+    """Run one stream until stop. Returns False if no picture arrived within first_frame_timeout (caller may retry)."""
+    from pymobiledevice3.remote.core_device.vnc_server import VncStreamServer
+    server = VncStreamServer(rsd, bind="127.0.0.1", port=_free_port(), audio=False)
+    task = asyncio.create_task(server.serve())
+    t0 = time.perf_counter()
+    last, announced = -1, False
+    period = 1.0 / max(0.5, min(fps, 30.0))
+    try:
         while not stop.is_set() and not task.done():
             tick = time.perf_counter()
             n = getattr(server, "_frames_emitted", 0)
@@ -261,23 +326,30 @@ async def video(host: str, record: str, ddi: str, fps: float, width: int, stop: 
                 w, h = server._fb_width, server._fb_height
                 jpeg, jw, jh = await asyncio.to_thread(bgra_to_jpeg, frame, w, h, width)
                 if not announced:
-                    emit("live", url="", started_s=round(time.perf_counter() - t0, 1), source_width=w, source_height=h)
+                    emit("live", url="", started_s=round(time.perf_counter() - t0, 1), source_width=w,
+                         source_height=h, requested=f"{requested[0]}x{requested[1]}" if requested else "")
+                    logging.info("first frame %sx%s after %.1f s (requested %s)", w, h, time.perf_counter() - t0,
+                                 requested)
                     announced = True
                 emit("frame", jpeg=base64.b64encode(jpeg).decode(), width=jw, height=jh, live=True,
                      source_width=w, source_height=h)
-                sent += 1
-            elif not announced and time.perf_counter() - t0 > 45:
-                raise Stop("THE LIVE PICTURE DID NOT START WITHIN 45 SECONDS")
+            elif not announced and time.perf_counter() - t0 > first_frame_timeout:
+                if requested:
+                    return False
+                raise Stop(f"THE LIVE PICTURE DID NOT START WITHIN {first_frame_timeout:.0f} SECONDS")
             await asyncio.sleep(max(0.01, period - (time.perf_counter() - tick)))
         if task.done() and task.exception() is not None:
+            if requested and not announced:
+                return False
             raise task.exception()  # type: ignore[misc]
-        task.cancel()
-        try:
-            await asyncio.wait_for(task, timeout=6)
-        except BaseException:  # noqa: BLE001
-            pass
+        return True
     finally:
-        await close_tunnel(tunnel)
+        if not task.done():
+            task.cancel()
+            try:
+                await asyncio.wait_for(task, timeout=6)
+            except BaseException:  # noqa: BLE001
+                pass
 
 
 # ------------------------------------------------------------------------------------------------ live
@@ -342,7 +414,13 @@ def selftest(result_file: Optional[str]) -> int:
         dec = vnc._resolve_decoder("auto")
         bj, bw, bh = bgra_to_jpeg(bytes(3840 * 2160 * 4), 3840, 2160, 1280)
         assert (bw, bh) == (1280, 720) and bj[:2] == b"\xff\xd8"
-        lines += [f"decoder: {dec.__module__}"]
+        from pymobiledevice3.remote.core_device import media_stream_offer as mso
+        plain = mso.build_media_blob_video(123)
+        request_video_size((1280, 720))
+        sized = mso.build_media_blob_video(123)
+        request_video_size(None)
+        assert sized != plain and len(sized) > len(plain) and mso.build_media_blob_video(123) == plain
+        lines += [f"decoder: {dec.__module__}", "sized offer ok"]
         lines += [f"bridge {BRIDGE_VERSION}", f"viewer resources: {len(res)}", "jpeg ok", "selftest ok"]
         code = 0
     except Exception:  # noqa: BLE001
@@ -372,6 +450,7 @@ def main(argv: Optional[list] = None) -> int:
     p.add_argument("--width", type=int, default=640)
     p.add_argument("--port", type=int, default=0)
     p.add_argument("--fps", type=float, default=15.0)
+    p.add_argument("--request-size", default="", help="WxH: ask the Apple TV for a smaller video (falls back)")
     p.add_argument("--log", default="")
     a = p.parse_args(argv)
     if a.log:
@@ -386,7 +465,8 @@ def main(argv: Optional[list] = None) -> int:
         elif a.command == "snap":
             asyncio.run(snap(a.host, a.record, a.ddi, max(2.0, a.interval), a.width, stop))
         elif a.command == "video":
-            asyncio.run(video(a.host, a.record, a.ddi, a.fps, a.width or 1280, stop))
+            req = tuple(int(x) for x in a.request_size.lower().split("x")) if a.request_size else None
+            asyncio.run(video(a.host, a.record, a.ddi, a.fps, a.width or 1280, stop, req))  # type: ignore[arg-type]
         else:
             asyncio.run(live(a.host, a.record, a.ddi, a.port, stop))
         return 0

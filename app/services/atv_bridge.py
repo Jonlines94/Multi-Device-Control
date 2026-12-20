@@ -44,6 +44,9 @@ SNAP_INTERVAL_S = 15.0        # wall stills: a 4K screenshot is 9-23 MB over the
 SNAP_WIDTH = 640
 VIDEO_FPS = 15.0              # expanded view: decoded frames per second at most
 VIDEO_WIDTH = 1280
+TILE_WIDTH = 640              # live wall tiles
+TILE_REQUEST_SIZE = (1280, 720)   # asked of the Apple TV for live tiles (falls back to its normal size)
+DEFAULT_WALL = {"wall_live": True, "max_live_tiles": 9, "tile_fps": 6.0, "request_small": True}
 
 
 class BridgeError(Exception):
@@ -418,11 +421,13 @@ def run_live(device: Dict[str, Any], on_url: Callable[[str], None], stop: thread
 
 def run_video(device: Dict[str, Any], publish: Callable[[bytes], None], stop: threading.Event,
               keep_going: Callable[[], bool], on_status: Optional[Callable[[str], None]] = None,
-              fps: float = VIDEO_FPS, width: int = VIDEO_WIDTH) -> int:
-    """The expanded view's live picture as JPEG frames (decoded by the helper). Returns how many frames arrived;
-    raises BridgeError with the helper's reason."""
-    proc = _spawn(["video", *_args(device), "--fps", f"{fps:g}", "--width", str(width)],
-                  f"bridge-video-{device['id']}.log")
+              fps: float = VIDEO_FPS, width: int = VIDEO_WIDTH, request_size: Optional[Tuple[int, int]] = None,
+              log_tag: str = "video", on_live: Optional[Callable[[Dict[str, Any]], None]] = None) -> int:
+    """Live picture as JPEG frames (decoded by the helper): the expanded view, or a live wall tile (smaller, fewer
+    frames). Returns how many frames arrived; raises BridgeError with the helper's reason."""
+    extra = ["--request-size", f"{request_size[0]}x{request_size[1]}"] if request_size else []
+    proc = _spawn(["video", *_args(device), "--fps", f"{fps:g}", "--width", str(width), *extra],
+                  f"bridge-{log_tag}-{device['id']}.log")
     q: "queue.Queue[Optional[Dict[str, Any]]]" = queue.Queue()
     _reader(proc, q)
     frames = 0
@@ -438,6 +443,8 @@ def run_video(device: Dict[str, Any], publish: Callable[[bytes], None], stop: th
             if kind == "frame":
                 publish(base64.b64decode(ev.get("jpeg") or ""))
                 frames += 1
+            elif kind == "live" and on_live:
+                on_live(ev)
             elif kind == "error":
                 raise BridgeError(str(ev.get("message") or "THE LIVE PICTURE FAILED"))
             elif kind == "status" and on_status:
@@ -445,3 +452,53 @@ def run_video(device: Dict[str, Any], publish: Callable[[bytes], None], stop: th
     finally:
         _end(proc)
     return frames
+
+
+# ------------------------------------------------------------------------------------------- live wall
+def wall_settings() -> Dict[str, Any]:
+    out = dict(DEFAULT_WALL)
+    out.update({k: v for k, v in (load_settings().get("wall") or {}).items() if k in DEFAULT_WALL})
+    out["max_live_tiles"] = max(0, min(int(out["max_live_tiles"]), 40))
+    out["tile_fps"] = max(1.0, min(float(out["tile_fps"]), 15.0))
+    return out
+
+
+def set_wall_settings(**changes: Any) -> Dict[str, Any]:
+    data = load_settings()
+    wall = dict(data.get("wall") or {})
+    wall.update({k: v for k, v in changes.items() if k in DEFAULT_WALL and v is not None})
+    data["wall"] = wall
+    _save_settings(data)
+    return wall_settings()
+
+
+_slots_lock = threading.Lock()
+_live_tiles: set = set()
+
+
+def take_live_slot(device_id: int) -> bool:
+    """A live wall tile may start only while fewer than max_live_tiles are live (the rest show stills)."""
+    w = wall_settings()
+    with _slots_lock:
+        if device_id in _live_tiles:
+            return True
+        if not w["wall_live"] or len(_live_tiles) >= w["max_live_tiles"]:
+            return False
+        _live_tiles.add(device_id)
+        return True
+
+
+def free_live_slot(device_id: int) -> None:
+    with _slots_lock:
+        _live_tiles.discard(device_id)
+
+
+def live_slot_free() -> bool:
+    w = wall_settings()
+    with _slots_lock:
+        return bool(w["wall_live"]) and len(_live_tiles) < w["max_live_tiles"]
+
+
+def live_tiles() -> List[int]:
+    with _slots_lock:
+        return sorted(_live_tiles)

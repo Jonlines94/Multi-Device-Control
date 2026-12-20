@@ -7,10 +7,13 @@
     POST   /api/atv-bridge/pair/{session}/pin   {pin}
     DELETE /api/atv-bridge/pair/{session}       cancel
     DELETE /api/atv-bridge/{id}/pair            forget this device's screen-view pairing
+    POST   /api/atv-bridge/wall                 live Screen Wall: {wall_live, max_live_tiles, tile_fps, request_small}
 """
 from __future__ import annotations
 
 import asyncio
+
+from typing import Optional
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
@@ -44,12 +47,20 @@ class PinBody(BaseModel):
     pin: str
 
 
+class WallBody(BaseModel):
+    wall_live: Optional[bool] = None
+    max_live_tiles: Optional[int] = None
+    tile_fps: Optional[float] = None
+    request_small: Optional[bool] = None
+
+
 @router.get("/status")
 async def status(request: Request, device_id: int = 0):
     _need("screenwall.view")
     ok, why = ab.available()
     out = {"available": ok, "reason": why, "ddi": ab.current_ddi(), "candidates": ab.ddi_candidates(),
-           "min_ddi_major": ab.MIN_DDI_MAJOR, "still_every_s": ab.SNAP_INTERVAL_S}
+           "min_ddi_major": ab.MIN_DDI_MAJOR, "still_every_s": ab.SNAP_INTERVAL_S, "wall": ab.wall_settings(),
+           "live_tiles": ab.live_tiles()}
     if device_id:
         d = _device(request, device_id)
         p = ab.device_pairing(device_id)
@@ -122,3 +133,14 @@ async def pair_cancel(session_id: str):
     s = _session(session_id)
     s.cancel()
     return s.public()
+
+
+@router.post("/wall")
+async def wall(body: WallBody):
+    _need("screenwall.edit")
+    if body.max_live_tiles is not None and not 0 <= body.max_live_tiles <= 40:
+        raise ApiError(422, "BAD_REQUEST", "LIVE TILES MUST BE 0 TO 40")
+    if body.tile_fps is not None and not 1 <= body.tile_fps <= 15:
+        raise ApiError(422, "BAD_REQUEST", "TILE FRAME RATE MUST BE 1 TO 15")
+    w = ab.set_wall_settings(**body.model_dump())
+    return {"wall": w}

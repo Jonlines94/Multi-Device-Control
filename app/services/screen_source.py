@@ -344,6 +344,8 @@ class AppleLiveScreenSource(FrameSource):
         self._live = False           # True while decoded live frames are arriving
         self._use_viewer = False     # the decoded route failed before any frame: use the helper's viewer instead
         self._live_count = 0
+        self._tile_stills = False    # a live tile that failed before its first picture shows stills instead
+        self._source_size = ""
         self._note = ""
 
     def get_capabilities(self) -> ScreenCapabilities:
@@ -371,7 +373,8 @@ class AppleLiveScreenSource(FrameSource):
             if quality is StreamQuality.EXPANDED and not self._use_viewer:
                 self._live_count = 0
                 try:
-                    atv_bridge.run_video(self.device, self._publish_live, self._stop, same, self._status_note)
+                    atv_bridge.run_video(self.device, self._publish_live, self._stop, same, self._status_note,
+                                         on_live=self._on_live)
                 except atv_bridge.BridgeError as exc:
                     if self._live_count or "PAIR" in str(exc) or "IMAGE" in str(exc) or "TVOS 27" in str(exc):
                         raise                # a real reason the viewer would hit too: report it
@@ -388,15 +391,45 @@ class AppleLiveScreenSource(FrameSource):
                     atv_bridge.run_live(self.device, got, self._stop, same, self._status_note)
                 finally:
                     self._live_url = ""
+            elif not self._tile_stills and atv_bridge.take_live_slot(self.device["id"]):
+                self._run_live_tile(same)        # LIVE WALL: this tile is live
             else:
-                atv_bridge.run_snap(self.device, self._publish, self._stop, same, on_status=self._status_note)
+                started = time.time()
+                # stills; every 30 s look whether a live slot came free (then restart as a live tile)
+                keep = lambda: same() and (self._tile_stills or time.time() - started < 30   # noqa: E731
+                                           or not atv_bridge.live_slot_free())
+                atv_bridge.run_snap(self.device, self._publish, self._stop, keep, on_status=self._status_note)
         except atv_bridge.BridgeError as exc:
             raise nv.SourceError(str(exc)) from exc
+
+    def _run_live_tile(self, same) -> None:
+        from app.services import atv_bridge
+        w = atv_bridge.wall_settings()
+        self._live_count = 0
+        try:
+            atv_bridge.run_video(self.device, self._publish_live, self._stop,
+                                 lambda: same() and atv_bridge.wall_settings()["wall_live"], self._status_note,
+                                 fps=w["tile_fps"], width=atv_bridge.TILE_WIDTH, log_tag="tile",
+                                 request_size=atv_bridge.TILE_REQUEST_SIZE if w["request_small"] else None,
+                                 on_live=self._on_live)
+        except atv_bridge.BridgeError as exc:
+            if self._live_count or "PAIR" in str(exc) or "IMAGE" in str(exc):
+                raise
+            log.warning("live tile failed before its first picture (%s) - stills for this tile", exc)
+            self._tile_stills = True
+            self._note = "LIVE NOT AVAILABLE - STILLS"
+        finally:
+            self._live = False
+            atv_bridge.free_live_slot(self.device["id"])
+
+    def _on_live(self, ev: Dict[str, Any]) -> None:
+        self._source_size = f"{ev.get('source_width')}x{ev.get('source_height')}"
 
     def get_stream_info(self) -> Optional[Dict[str, Any]]:
         from app.services import atv_bridge
         info = super().get_stream_info() or {}
-        info.update(live=self._live, live_url=self._live_url, note=self._note,
+        info.update(live=self._live, live_url=self._live_url, note=self._note, source_size=self._source_size,
+                    tile_live=self._live and self._quality is StreamQuality.TILE,
                     still_every_s=atv_bridge.SNAP_INTERVAL_S, stale_after_s=atv_bridge.SNAP_INTERVAL_S * 3)
         if self._live_url or self._live:
             info["state"] = "STREAMING"

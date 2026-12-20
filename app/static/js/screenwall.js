@@ -40,12 +40,22 @@ async function loadCaps() {
 }
 const hasPicture = (id) => !!(W.caps[String(id)] && W.caps[String(id)].has_picture);
 const FRAME_MS = 400;
+const LIVE_FRAME_MS = 150;
 function startFrames() {
   stopFrames();
   if (!W.wall || !W.wall.slot_list.some((s) => s.device_id != null && hasPicture(s.device_id))) return;
-  W.timer = setInterval(tick, FRAME_MS);
+  const gen = W.gen = (W.gen || 0) + 1;
+  W.timer = setTimeout(() => loop(gen), FRAME_MS);
 }
-function stopFrames() { if (W.timer) clearInterval(W.timer); W.timer = null; }
+function stopFrames() { if (W.timer) clearTimeout(W.timer); W.timer = null; W.gen = (W.gen || 0) + 1; }
+// Live tiles (0.19.0) need quicker refreshes than stills: poll faster only while a tile is live.
+async function loop(gen) {
+  if (gen !== W.gen) return;
+  await tick();
+  if (gen !== W.gen) return;                       // stopped or restarted meanwhile: this chain ends
+  const live = Object.values(W.meta || {}).some((m) => m && m.live);
+  W.timer = setTimeout(() => loop(gen), live ? LIVE_FRAME_MS : FRAME_MS);
+}
 async function tick() {
   if (W.ticking || document.hidden || !W.wall) return;
   W.ticking = true;
@@ -64,7 +74,7 @@ function paintFrame(t, id, m) {
     if (W.seqs[id] !== m.seq) { W.seqs[id] = m.seq; img.src = `/api/screen-sources/${id}/frame?seq=${m.seq}`; }
     const stale = m.age_s != null && m.age_s > (m.stale_after_s || 6);
     t.classList.toggle('has-frame', true); t.classList.toggle('stale', stale);
-    if (tag) tag.textContent = stale ? 'NO SIGNAL' : m.source === 'apple_live' ? `APPLE TV · STILL EVERY ${m.still_every_s || 15} S`
+    if (tag) tag.textContent = stale ? 'NO SIGNAL' : m.source === 'apple_live' ? (m.live ? `APPLE TV LIVE · ${m.fps} FPS` : `APPLE TV · STILL EVERY ${m.still_every_s || 15} S`)
       : `${(m.source || '').replace('network_video', 'NETWORK VIDEO').replace('appletv', 'APPLE TV').toUpperCase()} · ${m.width}×${m.height} · ${m.fps} FPS`;
   } else {
     t.classList.remove('has-frame', 'stale');

@@ -42,9 +42,10 @@ FAKE = textwrap.dedent(f'''\
         if mode in ("novideo", "fail"):
             emit(event="error", message="NO DECODER"); sys.exit(1)
         j = base64.b64encode(bytes.fromhex("{JPEG.hex()}")).decode()
-        emit(event="live", url="", started_s=0.4)
+        req = args[args.index("--request-size") + 1] if "--request-size" in args else ""
+        emit(event="live", url="", started_s=0.4, source_width=1280 if req else 3840, source_height=720 if req else 2160)
         for _ in range(4):
-            emit(event="frame", jpeg=j, width=1280, height=720, live=True); time.sleep(0.05)
+            emit(event="frame", jpeg=j, width=640, height=360, live=True); time.sleep(0.05)
         sys.stdin.read()
     elif cmd == "live":
         port = args[args.index("--port") + 1]
@@ -181,6 +182,7 @@ def _wait(fn, n=200):
 
 def test_source_switches_between_stills_and_live(tmp_path, bridge):
     _ready(tmp_path)
+    ab.set_wall_settings(wall_live=False)            # this test is about stills vs the expanded view
     src = ss.source_for_device(DEVICE)
     assert isinstance(src, ss.AppleLiveScreenSource)
     assert src.start(ss.StreamQuality.TILE)
@@ -272,3 +274,27 @@ def test_bridge_protocol_matches_helper_source():
     for word in ('"pair"', '"snap"', '"video"', '"live"', "--fps", "--host", "--record", "--ddi", "--interval", "--width", "--port", "--log",
                  'emit("need_pin")', 'emit("paired"', 'emit("frame"', 'emit("live"', 'emit("error"'):
         assert word in src, word
+
+
+def test_live_wall_caps_live_tiles_and_the_rest_are_stills(tmp_path, bridge):
+    _ready(tmp_path)
+    ab._remember_pairing(8, "REC-2", "10.48.52.157", "CREW ATV2")
+    ab.set_wall_settings(wall_live=True, max_live_tiles=1, tile_fps=5, request_small=True)
+    a = ss.source_for_device(DEVICE)
+    b = ss.source_for_device({**DEVICE, "id": 8, "ip": "10.48.52.157"})
+    a.start(ss.StreamQuality.TILE)
+    assert _wait(lambda: a.get_stream_info()["live"])
+    assert a.get_stream_info()["tile_live"] and a.get_stream_info()["source_size"] == "1280x720"
+    b.start(ss.StreamQuality.TILE)
+    assert _wait(lambda: b.latest_frame() is not None)
+    assert b.get_stream_info()["live"] is False and ab.live_tiles() == [7]
+    a.stop()
+    assert _wait(lambda: ab.live_tiles() == [])
+    b.stop()
+
+
+def test_wall_settings_are_checked(tmp_path, bridge):
+    w = ab.set_wall_settings(max_live_tiles=99, tile_fps=50)
+    assert w["max_live_tiles"] == 40 and w["tile_fps"] == 15.0
+    assert ab.set_wall_settings(wall_live=False)["wall_live"] is False
+    assert not ab.take_live_slot(1)

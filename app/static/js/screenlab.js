@@ -120,7 +120,27 @@ function bridgeBox() {
       : h('div', { class: 'lab-status warn', text: 'Not paired' }),
     h('div', { class: 'hint', text: `On the Apple TV open Settings, Remotes and Devices, Remote App and Devices, then press Pair. Apple TV ${dev.ip || '(no IP address on record)'}.` }),
     h('div', { class: 'row', style: 'gap:8px;margin-top:6px' }, pairBtn, dev.paired ? forget : null), pairArea));
-  box.append(h('div', { class: 'hint faint', text: `Screen Wall: a still picture every ${b.still_every_s || 15} seconds. Expanded view: the live picture. Needs tvOS 27 or later. Protected video shows black.` }));
+  const w = b.wall || {};
+  const wl = h('input', { type: 'checkbox', checked: !!w.wall_live });
+  const maxT = h('input', { type: 'number', min: '0', max: '40', step: '1', value: w.max_live_tiles ?? 9, style: 'max-width:90px' });
+  const tfps = h('input', { type: 'number', min: '1', max: '15', step: '1', value: w.tile_fps ?? 6, style: 'max-width:90px' });
+  const small = h('input', { type: 'checkbox', checked: w.request_small !== false });
+  const saveW = h('button', { class: 'btn small', text: 'Save wall settings' });
+  saveW.onclick = () => busy(saveW, async () => {
+    try {
+      await api.post('/atv-bridge/wall', { wall_live: wl.checked, max_live_tiles: Number(maxT.value), tile_fps: Number(tfps.value), request_small: small.checked });
+      toast('Wall settings saved. Reopen the Screen Wall to apply them.', 'success'); await load();
+    } catch (e) { toast(e.message, 'error'); }
+  });
+  box.append(h('div', { class: 'field' }, h('label', { text: 'Screen Wall (all Apple TVs on Apple TV live)' }),
+    h('label', { class: 'row', style: 'gap:8px;align-items:center' }, wl, h('span', { text: 'Live tiles' })),
+    h('div', { class: 'row', style: 'gap:12px;margin-top:6px' },
+      h('div', { class: 'field' }, h('label', { text: 'Most tiles live at once' }), maxT),
+      h('div', { class: 'field' }, h('label', { text: 'Tile frames per second' }), tfps)),
+    h('label', { class: 'row', style: 'gap:8px;align-items:center;margin-top:6px' }, small, h('span', { text: 'Ask the Apple TVs for a smaller picture (less work for this computer)' })),
+    h('div', { class: 'row', style: 'gap:8px;margin-top:6px' }, saveW),
+    h('span', { class: 'hint', text: `Tiles over the limit show a still every ${b.still_every_s || 15} seconds and turn live when a place frees up. Live now: ${(b.live_tiles || []).length}. The expanded view is always live.` })));
+  box.append(h('div', { class: 'hint faint', text: 'Needs tvOS 27 or later. Protected video shows black.' }));
   return box;
 }
 
