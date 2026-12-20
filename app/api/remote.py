@@ -61,7 +61,7 @@ async def press(device_id: int, key: str, request: Request, body: Optional[Remot
     return {
         "ok": res.ok, "code": res.code, "message": res.message, "key": key,
         "action": action or "single_tap", "device_id": device_id,
-        "connection": dev.state.value,
+        "connection": getattr(dev.state, "value", dev.state),
         "latency_ms": timing.get("command"),
         "timing": timing,
     }
@@ -114,6 +114,6 @@ async def connection_action(device_id: int, action: str, request: Request):
             db_of(request).update_device(device_id, status="offline" if code == "OFFLINE" else "online")
         return {"ok": False, "code": code, "message": message,
                 "connection": manager.connection_view(dev)}
-    return {"ok": True, "code": "OK", "message": dev.state.value,
+    return {"ok": True, "code": "OK", "message": getattr(dev.state, "value", dev.state),
             "elapsed_ms": round((time.monotonic() - t0) * 1000),
             "connection": manager.connection_view(dev)}

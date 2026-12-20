@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.20.0 - Screen Wall remote
+* **New: control many devices at once from the Screen Wall.** Click **Remote** in the Screen Wall toolbar. A
+  remote opens beside the wall and every tile is chosen to start with. Click tiles to add or remove them, or use
+  the quick buttons **All / Online / Apple TV / Google TV / None**. Each press goes to every chosen device at the
+  same time, and the remote shows how many took it (for example "Up -> 4 of 6 devices").
+* The keyboard works too: tick **Keyboard** on the remote to use the arrow keys, Enter and Backspace.
+* In remote mode each tile keeps a small expand button, so you can still open one screen on its own.
+* Fixed: remote presses failed in demo mode (simulated devices).
+
 ## 0.19.2 - Several Apple TVs at once
 * **Fixed: pairing a second Apple TV knocked the first one off.** tvOS sends no identifier on its pairing screen,
   so every pairing was saved under the same name ("unknown") and each new pairing replaced the one before. Each

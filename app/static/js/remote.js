@@ -17,7 +17,9 @@ const HAS_ACTION = new Set(['up', 'down', 'left', 'right', 'select', 'back', 'me
 const MAX_QUEUE = 12;          // presses waiting behind a slow/offline Apple TV
 const WARM_LIMIT = 6;          // pre-connect at most this many Apple TVs when the remote opens
 
-export function createRemote({ getTargets, autoCheckPower = false, showHeader = false }) {
+// fanOut (Screen Wall remote, 0.20.0): a navigation key for SEVERAL devices goes down each device's own fast path at
+// the same time (live connection, presses kept in order per device) instead of one combined command.
+export function createRemote({ getTargets, autoCheckPower = false, showHeader = false, fanOut = false }) {
   const resultsEl = h('div', { class: 'results hidden' });
   const metaEl = h('div', { class: 'remote-meta', text: '' });
   const connEl = h('div', { class: 'remote-conn' });
@@ -161,6 +163,13 @@ export function createRemote({ getTargets, autoCheckPower = false, showHeader = 
     if (!HAS_ACTION.has(cmd)) action = 'single_tap';
     if (action !== 'single_tap') { pressType = 'single_tap'; typeSel.value = 'single_tap'; }   // one-shot: never stays armed
     if (ids.length === 1 && FAST.has(cmd)) return sendFast(ids[0], cmd, action);
+    if (fanOut && FAST.has(cmd)) {
+      const all = await Promise.all(ids.map((id) => sendFast(id, cmd, action)));
+      const okN = all.filter((r) => r && r.ok).length;
+      metaEl.textContent = `${lbl(cmd)} → ${okN} of ${ids.length} devices`;
+      metaEl.className = okN === ids.length ? 'remote-meta' : 'remote-meta bad';
+      return all;
+    }
     return sendMany(ids, cmd, action);
   }
 

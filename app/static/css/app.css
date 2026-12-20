@@ -1551,3 +1551,20 @@ body.wall-mode .wtile.empty { border-color: #14171b; }
 .update-pill.quiet { border-color: var(--line-2); color: var(--dim); }
 .update-pill.quiet b { font-weight: 500; }
 .update-pill:disabled { opacity: .5; cursor: default; }
+
+/* Screen Wall remote (0.20.0): docked panel; chosen tiles are outlined and ticked */
+.wall-page.with-remote { flex-direction: row; }
+.wall-page.with-remote .wall-stage { min-width: 0; }
+.wall-remote { width: 300px; flex: 0 0 300px; overflow-y: auto; border-left: 1px solid var(--line); padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; background: var(--surface); }
+.wr-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.wr-title { font-weight: 600; }
+.wr-quick { display: grid; grid-template-columns: repeat(5, auto); gap: 4px; }
+.wr-quick .btn { padding: 4px 6px; font-size: 11px; justify-content: center; }
+.wr-hint { font-size: 12px; opacity: .7; }
+.wtile.pickable { cursor: pointer; }
+.wtile.pickable:not(.picked) { opacity: .55; }
+.wtile.picked { outline: 3px solid var(--accent); outline-offset: -3px; }
+.wtile .wtick { position: absolute; top: 6px; left: 6px; width: 22px; height: 22px; border-radius: 6px; border: 2px solid rgba(255,255,255,.85); background: rgba(0,0,0,.45); display: grid; place-items: center; z-index: 3; color: #fff; }
+.wtile.picked .wtick { background: var(--accent); border-color: var(--accent); }
+.wtile .wopen { position: absolute; top: 6px; right: 6px; z-index: 3; border: 0; border-radius: 6px; padding: 4px; background: rgba(0,0,0,.55); color: #fff; cursor: pointer; display: grid; place-items: center; }
+.wtile .wopen:hover { background: rgba(0,0,0,.8); }

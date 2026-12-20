@@ -6,13 +6,14 @@ import { state, deviceById, on } from './state.js';
 import { tileStatus, statusDot, appText, STATUS_COLOR } from './wallcommon.js';
 import { openDeviceSelector } from './wallselect.js';
 import { openExpanded, closeExpanded, expandedDeviceId } from './wallexpand.js';
+import { createRemote } from './remote.js';
 
 // SCREEN WALL: a 5 x 5 multiviewer of managed devices (positions 1-25, row by row).
 // Assignments live in the database and are saved the moment they change. Tiles are drawn from the CENTRAL
 // device state: no per-tile polling. The screen area never fakes a picture - no device offers a screen source
 // today, so every populated tile shows SCREEN PREVIEW NOT AVAILABLE.
 const PAD = (n) => String(n).padStart(2, '0');
-const W = { walls: [], wall: null, edit: false, mode: false, tiles: [], root: null, grid: null, offs: [], dragFrom: null, sel: null, vis: null, caps: {}, meta: {}, seqs: {}, timer: null, ticking: false };
+const W = { ctrl: false, picked: new Set(), remote: null, panel: null, walls: [], wall: null, edit: false, mode: false, tiles: [], root: null, grid: null, offs: [], dragFrom: null, sel: null, vis: null, caps: {}, meta: {}, seqs: {}, timer: null, ticking: false };
 
 const remember = (id) => { try { sessionStorage.setItem('atvfc.wall', String(id)); } catch (e) { /* convenience only */ } };
 const remembered = () => { try { return Number(sessionStorage.getItem('atvfc.wall')) || null; } catch (e) { return null; } };
@@ -108,7 +109,8 @@ function actions() {
     ...W.walls.map((w) => h('option', { value: String(w.id), text: w.name + (w.is_default ? '  (default)' : ''), selected: W.wall && w.id === W.wall.id })));
   const menu = h('button', { class: 'btn icon', type: 'button', 'aria-label': 'Wall options', title: 'Wall options', onclick: (e) => wallMenu(e.currentTarget) }, icon('more', 15));
   return [sel, menu,
-    h('button', { class: 'btn' + (W.edit ? ' primary' : ''), type: 'button', id: 'wall-edit-btn', onclick: () => { W.edit = !W.edit; draw(); } }, icon('edit', 14), W.edit ? 'Done' : 'Edit wall'),
+    h('button', { class: 'btn' + (W.ctrl ? ' primary' : ''), type: 'button', id: 'wall-remote-btn', title: 'Control several devices on this wall at once', onclick: () => setCtrl(!W.ctrl) }, icon('control', 14), W.ctrl ? 'Close remote' : 'Remote'),
+    h('button', { class: 'btn' + (W.edit ? ' primary' : ''), type: 'button', id: 'wall-edit-btn', onclick: () => { W.edit = !W.edit; if (W.edit) setCtrl(false, true); draw(); } }, icon('edit', 14), W.edit ? 'Done' : 'Edit wall'),
     h('button', { class: 'btn', type: 'button', id: 'wall-mode-btn', onclick: () => setMode(true) }, icon('expand', 14), 'Wall mode')];
 }
 function wallMenu(anchor) {
@@ -164,6 +166,7 @@ function draw() {
   W.tiles = [];
   if (!W.wall) return;
   W.wall.slot_list.forEach((s) => { const t = buildTile(s); W.tiles.push(t); W.grid.append(t); });
+  drawPanel();
 }
 
 function deviceFor(s) { return s.device_id != null ? deviceById(s.device_id) : null; }
@@ -202,13 +205,71 @@ function populated(t, s, d) {
       h('div', { class: 'ws2' }, h('span', { class: 'ws-loc', text: d.location_path || '', title: d.location_path || '' }), app ? h('span', { class: 'ws-app', text: app, title: app }) : null)));
   if (hasPicture(d.id) && W.meta[String(d.id)]) { delete W.seqs[d.id]; paintFrame(t, d.id, W.meta[String(d.id)]); }
   if (W.edit) editBar(t, s, true);
-  else {
+  else if (W.ctrl) {
+    // WALL REMOTE: a click chooses / un-chooses the device; the small button still opens it on its own
+    const on_ = W.picked.has(d.id);
+    t.classList.add('pickable'); t.classList.toggle('picked', on_);
+    t.tabIndex = 0; t.setAttribute('role', 'checkbox'); t.setAttribute('aria-checked', String(on_));
+    t.setAttribute('aria-label', `${d.room_name}, ${st}. ${on_ ? 'Controlled by the wall remote' : 'Not controlled'}`);
+    t.append(h('div', { class: 'wtick', 'aria-hidden': 'true' }, on_ ? icon('check', 14) : null),
+      h('button', { class: 'wopen', type: 'button', title: `Open ${d.room_name} on its own`, 'aria-label': `Open ${d.room_name}`, onclick: (e) => { e.stopPropagation(); openExpanded(d.id); } }, icon('expand', 13)));
+    t.addEventListener('click', () => togglePick(d.id));
+  } else {
     t.tabIndex = 0; t.setAttribute('role', 'button'); t.setAttribute('aria-label', `${d.room_name}, ${st}. Open device control`);
     t.addEventListener('click', () => openExpanded(d.id));
     t.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openExpanded(d.id); } });
   }
 }
-const sig = (d) => [d.room_name, d.platform, d.location_path, tileStatus(d), appText(d)].join('|');
+const sig = (d) => [d.room_name, d.platform, d.location_path, tileStatus(d), appText(d), W.ctrl, W.picked.has(d.id)].join('|');
+
+// ------------------------------------------------------------------ wall remote (0.20.0) ----
+// One remote for many devices: the buttons and the keyboard go to every chosen tile at the same time.
+const wallDeviceIds = () => (W.wall ? W.wall.slot_list.map((s) => s.device_id).filter((id) => id != null && deviceById(id)) : []);
+function setCtrl(on_, quiet) {
+  if (on_ === W.ctrl) return;
+  W.ctrl = on_;
+  if (on_) {
+    W.edit = false;
+    if (!W.picked.size) wallDeviceIds().forEach((id) => W.picked.add(id));     // start with the whole wall
+    W.remote = createRemote({ getTargets: () => [...W.picked].filter((id) => wallDeviceIds().includes(id)), fanOut: true });
+  } else if (W.remote) { W.remote.destroy(); W.remote = null; }
+  drawPanel();
+  if (!quiet) draw();
+}
+function togglePick(id) {
+  if (W.picked.has(id)) W.picked.delete(id); else W.picked.add(id);
+  refreshPicks();
+}
+function pickWhere(fn) { W.picked = new Set(wallDeviceIds().filter(fn)); refreshPicks(); }
+function refreshPicks() {
+  if (W.remote) W.remote.retarget();
+  W.wall && W.wall.slot_list.forEach((s, i) => {
+    const t = W.tiles[i]; if (!t || s.device_id == null) return;
+    const d = deviceById(s.device_id); if (!d) return;
+    if (t.dataset.sig !== sig(d)) { const n = buildTile(s); t.replaceWith(n); W.tiles[i] = n; }
+  });
+  drawPanel();
+}
+function drawPanel() {
+  if (!W.root) return;
+  if (!W.ctrl || !W.remote) { if (W.panel) W.panel.remove(); W.panel = null; W.root.classList.remove('with-remote'); return; }
+  const ids = wallDeviceIds();
+  const n = [...W.picked].filter((id) => ids.includes(id)).length;
+  const head = h('div', { class: 'wr-head' },
+    h('div', { class: 'wr-title', text: n ? `Controlling ${n} of ${ids.length}` : 'Choose devices' }),
+    h('button', { class: 'btn icon quiet', type: 'button', 'aria-label': 'Close remote', title: 'Close remote', onclick: () => setCtrl(false) }, icon('close', 14)));
+  const quick = h('div', { class: 'wr-quick' },
+    h('button', { class: 'btn small', type: 'button', text: 'All', onclick: () => pickWhere(() => true) }),
+    h('button', { class: 'btn small', type: 'button', text: 'Online', onclick: () => pickWhere((id) => tileStatus(deviceById(id)) === 'ONLINE') }),
+    h('button', { class: 'btn small', type: 'button', text: 'Apple TV', onclick: () => pickWhere((id) => (deviceById(id).provider || 'APPLE_TV') === 'APPLE_TV') }),
+    h('button', { class: 'btn small', type: 'button', text: 'Google TV', onclick: () => pickWhere((id) => deviceById(id).provider === 'ANDROID_TV') }),
+    h('button', { class: 'btn small quiet', type: 'button', text: 'None', onclick: () => pickWhere(() => false) }));
+  const hint = h('div', { class: 'wr-hint', text: 'Click tiles to choose which devices follow this remote. Tick "Keyboard" on the remote to use the arrow keys, Enter and Backspace.' });
+  const body = h('div', { class: 'wr-body' }, head, quick, W.remote.el, hint);
+  if (W.panel) W.panel.replaceWith(body); else W.root.append(body);
+  W.panel = body; W.panel.classList.add('wall-remote');
+  W.root.classList.add('with-remote');
+}
 
 function emptyTile(t, s) {
   t.classList.add('empty');
@@ -325,6 +386,8 @@ export const screenWallPage = {
     if (W.vis) api.post(`/screen-walls/${W.vis}/view`, { visible: false }).catch(() => {});
     W.vis = null;
     closeExpanded();
+    if (W.remote) { W.remote.destroy(); W.remote = null; }
+    W.ctrl = false; W.panel = null;
     W.mode = false; W.edit = false;
     document.body.classList.remove('wall-edit', 'wall-mode');
     document.querySelector('.view').classList.remove('view-wall');
