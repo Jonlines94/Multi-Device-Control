@@ -34,7 +34,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-TOOL_VERSION = "1.4.1"
+TOOL_VERSION = "1.4.2"
 TITLE = "Apple TV Screen Test"
 SCREENSHOT_SECONDS = 20
 N = 5 if sys.platform == "darwin" else 4      # number of steps shown
@@ -758,11 +758,29 @@ def find_tvos_ddi() -> Optional[Path]:
     xcode = Path("/Library/Developer/DeveloperDiskImages")
     if xcode.is_dir():
         places += [d for d in xcode.iterdir() if "tv" in d.name.lower()]
+    found = []
     for place in places:
-        found = _restore_dir(place)
-        if found:
-            return found
-    return None
+        r = _restore_dir(place)
+        if r and r not in found:
+            found.append(r)
+    if not found:
+        return None
+    return max(found, key=_ddi_build_key)   # the newest image wins (an old Xcode's image lacks screen capture)
+
+
+def _ddi_build(restore: Path) -> str:
+    import plistlib
+    try:
+        return str(plistlib.loads((restore / "BuildManifest.plist").read_bytes()).get("ProductBuildVersion") or "")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _ddi_build_key(restore: Path) -> tuple:
+    """'27B52' -> (27, 'B', 52): Apple build ids sort by major number, letter, then number."""
+    import re
+    m = re.match(r"(\d+)([A-Z])(\d+)", _ddi_build(restore))
+    return (int(m.group(1)), m.group(2), int(m.group(3))) if m else (0, "", 0)
 
 
 async def refresh_services(rsd) -> None:
@@ -790,23 +808,22 @@ async def mount_from_folder(rsd, restore: Path) -> None:
     boards = sorted({i.get("Info", {}).get("DeviceClass", "?") for i in identities})
     note(f"tvOS image: build {manifest.get('ProductBuildVersion', '?')}, {len(identities)} entries, "
          f"variants {', '.join(variants)}; boards {', '.join(boards)}")
-    has_cryptex = any(v.endswith("Developer Disk Image Cryptex") for v in variants)
-    if has_cryptex and Version(rsd.product_version) >= Version("26.4"):
-        from pymobiledevice3.services.cryptexd import CryptexdService
-        try:
-            await CryptexdService(rsd).auto_install_ddi(restore)
-            return
-        except Exception as exc:  # noqa: BLE001
-            if Version(rsd.product_version) >= Version("27.0"):
-                raise
-            logging.info("cryptex install failed, trying the image mounter: %r", exc)
-    from pymobiledevice3.services.mobile_image_mounter import PersonalizedImageMounter
-    say("Using Apple's personalised image route (the one Xcode uses for this image)...")
-    ident = next(i for i in identities if "PersonalizedDMG" in i.get("Manifest", {}))
-    dmg = restore / ident["Manifest"]["PersonalizedDMG"]["Info"]["Path"]
-    trust = restore / ident["Manifest"]["LoadableTrustCache"]["Info"]["Path"]
-    async with PersonalizedImageMounter(lockdown=rsd) as mounter:
-        await mounter.mount(dmg, restore / "BuildManifest.plist", trust)
+    pdmg = [i for i in identities if "PersonalizedDMG" in i.get("Manifest", {})]
+    if pdmg:
+        # The route that already worked on tvOS 27 (Apple signed it and the Apple TV mounted it).
+        from pymobiledevice3.services.mobile_image_mounter import PersonalizedImageMounter
+        say("Using Apple's personalised image route (the one Xcode uses for this image)...")
+        ident = pdmg[0]
+        dmg = restore / ident["Manifest"]["PersonalizedDMG"]["Info"]["Path"]
+        trust = restore / ident["Manifest"]["LoadableTrustCache"]["Info"]["Path"]
+        async with PersonalizedImageMounter(lockdown=rsd) as mounter:
+            await mounter.mount(dmg, restore / "BuildManifest.plist", trust)
+        return
+    if Version(rsd.product_version) < Version("26.4"):
+        raise RuntimeError("this image has no PersonalizedDMG entry and the device is too old for a cryptex")
+    from pymobiledevice3.services.cryptexd import CryptexdService
+    say("Using the cryptex route...")
+    await CryptexdService(rsd).auto_install_ddi(restore)
 
 
 async def ensure_developer_image(rsd) -> None:
@@ -832,7 +849,15 @@ async def ensure_developer_image(rsd) -> None:
         if restore is not None:
             say(f"Installing Apple's tvOS developer image from {restore} (about a minute)...")
             try:
-                await mount_from_folder(rsd, restore)
+                try:
+                    await mount_from_folder(rsd, restore)
+                except Exception as exc:  # noqa: BLE001
+                    if "AlreadyMounted" not in type(exc).__name__ and "already" not in str(exc).lower():
+                        raise
+                    say("An older developer image is on the Apple TV - replacing it...")
+                    from pymobiledevice3.services.mobile_image_mounter import remove_personalized_ddi
+                    await remove_personalized_ddi(rsd)
+                    await mount_from_folder(rsd, restore)
                 note(f"Developer image: installed from {restore}")
             except Exception as exc:  # noqa: BLE001
                 logging.error("tvOS image install failed\n%s", traceback.format_exc())
