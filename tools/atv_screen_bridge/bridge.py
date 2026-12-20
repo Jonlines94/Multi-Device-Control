@@ -7,8 +7,12 @@ network stack is one tunnel per process).
     bridge pair  --host IP                      find the pairing port, ask for the PIN, pair (once per Apple TV)
     bridge snap  --host IP --record ID --ddi DIR [--interval S] [--width W]
                                                 keep a connection open, send a small JPEG still every S seconds
+    bridge video --host IP --record ID --ddi DIR [--fps F] [--width W]
+                                                live picture (tvOS 27+), decoded HERE and sent as JPEG frames - plays
+                                                in any window (no browser video codec needed)
     bridge live  --host IP --record ID --ddi DIR --port N
-                                                serve the live picture (tvOS 27+) at http://127.0.0.1:N/
+                                                fallback: the browser viewer at http://127.0.0.1:N/ (needs HEVC in
+                                                the browser)
     bridge --selftest FILE                      used by the build
 
 Events on stdout (one per line): {"event": "status"|"need_pin"|"paired"|"connected"|"frame"|"live"|"error", ...}
@@ -34,7 +38,7 @@ from typing import Any, Optional
 
 import atvlink as L
 
-BRIDGE_VERSION = "1.0.0"
+BRIDGE_VERSION = "1.1.0"
 _out_lock = threading.Lock()
 
 
@@ -203,6 +207,79 @@ async def snap(host: str, record: str, ddi: str, interval: float, width: int, st
         await close_tunnel(tunnel)
 
 
+# ------------------------------------------------------------------------------------------------ video
+def bgra_to_jpeg(bgra: bytes, w: int, h: int, width: int) -> tuple[bytes, int, int]:
+    from PIL import Image
+    im = Image.frombuffer("RGBA", (w, h), bgra, "raw", "BGRA", 0, 1).convert("RGB")
+    if width and w > width:
+        factor = w // width
+        if factor > 1:
+            im = im.reduce(factor)             # box average: fast (~30 ms for 4K) and keeps text readable
+        if im.width > width * 1.15:
+            im = im.resize((width, max(1, round(im.height * width / im.width))), Image.Resampling.BILINEAR)
+    buf = io.BytesIO()
+    im.save(buf, "JPEG", quality=80)
+    return buf.getvalue(), im.width, im.height
+
+
+def _free_port() -> int:
+    import socket
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+async def video(host: str, record: str, ddi: str, fps: float, width: int, stop: threading.Event) -> None:
+    """The live picture decoded in this process: the device's HEVC stream -> VideoToolbox (Mac) or libav (Windows)
+    -> newest frame -> JPEG at up to `fps`. Uses pymobiledevice3's VNC server for the stream and decoder; its VNC
+    port only listens on 127.0.0.1 and nothing connects to it."""
+    from packaging.version import Version
+    from pymobiledevice3.remote.core_device.vnc_server import VncStreamServer
+    tunnel, rsd = await connect(host, record)
+    try:
+        if Version(str(rsd.product_version)) < Version("27.0"):
+            raise Stop(f"LIVE VIDEO NEEDS TVOS 27 OR LATER (THIS APPLE TV RUNS {rsd.product_version})")
+        await ensure_image(rsd, ddi)
+        if "com.apple.coredevice.displayservice" not in L.services(rsd):
+            raise Stop("THE APPLE TV DOES NOT OFFER LIVE VIDEO (DISPLAY SERVICE MISSING)")
+        loop = asyncio.get_running_loop()
+
+        def _no_signals(*_a: Any, **_k: Any) -> None:
+            raise NotImplementedError
+        loop.add_signal_handler = _no_signals  # type: ignore[method-assign]
+        server = VncStreamServer(rsd, bind="127.0.0.1", port=_free_port(), audio=False)
+        task = asyncio.create_task(server.serve())
+        t0 = time.perf_counter()
+        last, sent, announced = -1, 0, False
+        period = 1.0 / max(1.0, min(fps, 30.0))
+        while not stop.is_set() and not task.done():
+            tick = time.perf_counter()
+            n = getattr(server, "_frames_emitted", 0)
+            frame = getattr(server, "_latest_frame", None)
+            if frame is not None and n != last:
+                last = n
+                w, h = server._fb_width, server._fb_height
+                jpeg, jw, jh = await asyncio.to_thread(bgra_to_jpeg, frame, w, h, width)
+                if not announced:
+                    emit("live", url="", started_s=round(time.perf_counter() - t0, 1), source_width=w, source_height=h)
+                    announced = True
+                emit("frame", jpeg=base64.b64encode(jpeg).decode(), width=jw, height=jh, live=True,
+                     source_width=w, source_height=h)
+                sent += 1
+            elif not announced and time.perf_counter() - t0 > 45:
+                raise Stop("THE LIVE PICTURE DID NOT START WITHIN 45 SECONDS")
+            await asyncio.sleep(max(0.01, period - (time.perf_counter() - tick)))
+        if task.done() and task.exception() is not None:
+            raise task.exception()  # type: ignore[misc]
+        task.cancel()
+        try:
+            await asyncio.wait_for(task, timeout=6)
+        except BaseException:  # noqa: BLE001
+            pass
+    finally:
+        await close_tunnel(tunnel)
+
+
 # ------------------------------------------------------------------------------------------------ live
 async def live(host: str, record: str, ddi: str, port: int, stop: threading.Event) -> None:
     from packaging.version import Version
@@ -261,6 +338,11 @@ def selftest(result_file: Optional[str]) -> int:
         Image.new("RGB", (3840, 2160), (10, 20, 30)).save(buf, "PNG")
         jpeg, w, h = to_jpeg(buf.getvalue(), 640)
         assert (w, h) == (640, 360) and jpeg[:2] == b"\xff\xd8", (w, h)
+        import pymobiledevice3.remote.core_device.vnc_server as vnc
+        dec = vnc._resolve_decoder("auto")
+        bj, bw, bh = bgra_to_jpeg(bytes(3840 * 2160 * 4), 3840, 2160, 1280)
+        assert (bw, bh) == (1280, 720) and bj[:2] == b"\xff\xd8"
+        lines += [f"decoder: {dec.__module__}"]
         lines += [f"bridge {BRIDGE_VERSION}", f"viewer resources: {len(res)}", "jpeg ok", "selftest ok"]
         code = 0
     except Exception:  # noqa: BLE001
@@ -282,13 +364,14 @@ def main(argv: Optional[list] = None) -> int:
         print(BRIDGE_VERSION)
         return 0
     p = argparse.ArgumentParser(prog="atv-screen-bridge")
-    p.add_argument("command", choices=["pair", "snap", "live"])
+    p.add_argument("command", choices=["pair", "snap", "video", "live"])
     p.add_argument("--host", required=True)
     p.add_argument("--record", default="")
     p.add_argument("--ddi", default="")
     p.add_argument("--interval", type=float, default=15.0)
     p.add_argument("--width", type=int, default=640)
     p.add_argument("--port", type=int, default=0)
+    p.add_argument("--fps", type=float, default=15.0)
     p.add_argument("--log", default="")
     a = p.parse_args(argv)
     if a.log:
@@ -302,6 +385,8 @@ def main(argv: Optional[list] = None) -> int:
             asyncio.run(pair(a.host))
         elif a.command == "snap":
             asyncio.run(snap(a.host, a.record, a.ddi, max(2.0, a.interval), a.width, stop))
+        elif a.command == "video":
+            asyncio.run(video(a.host, a.record, a.ddi, a.fps, a.width or 1280, stop))
         else:
             asyncio.run(live(a.host, a.record, a.ddi, a.port, stop))
         return 0

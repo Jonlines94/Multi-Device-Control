@@ -48,7 +48,19 @@ Screen Capture Lab -> choose the Apple TV -> source **Apple TV live (tvOS 27, Sc
    `xsr/Payload/Library/Developer/CoreDevice/CandidateDDIs/tvOS_DDI.dmg` and copy its contents to a `tvOS_DDI` folder.
 2. **Pair this Apple TV**: on the Apple TV open Settings > Remotes and Devices > Remote App and Devices, press Pair,
    type the PIN it shows.
-The Screen Wall then shows a still every 15 s; the expanded view shows the live picture. Needs tvOS 27+, and TCP
+The Screen Wall then shows a still every 15 s; the expanded view shows the live picture.
+
+**Network ports (Apple TV live).** Each Apple TV gets its own helper process and its own connection - they never
+share one socket:
+* controller -> each Apple TV: **one TCP connection to port 49152** (the RemotePairing tunnel; if the Apple TV has
+  restarted onto another port the helper searches 49152-65535 again), from its own random local port. Everything -
+  control, screenshots, video, audio - travels inside that one encrypted connection (the video's RTP/UDP runs inside
+  the tunnel, so no UDP ports are needed on the network).
+* pairing only: TCP to the Apple TV's pairing port (random, 49152-65535, found by a one-off port search while the
+  Apple TV shows Remote App and Devices).
+* internet: **gs.apple.com TCP 80** (Apple signs the developer image each time it is put on an Apple TV).
+* on the controller computer only: each helper listens on its own free 127.0.0.1 port (local, never on the network).
+Bandwidth: a wall still is a 4K screenshot (9-23 MB) every 15 s per Apple TV; the live view is about 2-6 Mbit/s. Needs tvOS 27+, and TCP
 49152-65535 from the controller to the Apple TVs. The helper is `tools/atv_screen_bridge` (GPL-3.0).
 
 ## Using it

@@ -340,7 +340,10 @@ class AppleLiveScreenSource(FrameSource):
 
     def __init__(self, device: Dict[str, Any]) -> None:
         super().__init__(device)
-        self._live_url = ""
+        self._live_url = ""          # only for the browser-viewer fallback
+        self._live = False           # True while decoded live frames are arriving
+        self._use_viewer = False     # the decoded route failed before any frame: use the helper's viewer instead
+        self._live_count = 0
         self._note = ""
 
     def get_capabilities(self) -> ScreenCapabilities:
@@ -355,12 +358,30 @@ class AppleLiveScreenSource(FrameSource):
     def _status_note(self, text: str) -> None:
         self._note = text
 
+    def _publish_live(self, data: bytes) -> None:
+        self._live = True
+        self._live_count += 1
+        self._publish(data)
+
     def _run(self) -> None:
         from app.services import atv_bridge
         quality = self._quality
         same = lambda: self._quality is quality   # noqa: E731 - a quality change restarts in the other mode
         try:
-            if quality is StreamQuality.EXPANDED:
+            if quality is StreamQuality.EXPANDED and not self._use_viewer:
+                self._live_count = 0
+                try:
+                    atv_bridge.run_video(self.device, self._publish_live, self._stop, same, self._status_note)
+                except atv_bridge.BridgeError as exc:
+                    if self._live_count or "PAIR" in str(exc) or "IMAGE" in str(exc) or "TVOS 27" in str(exc):
+                        raise                # a real reason the viewer would hit too: report it
+                    log.warning("decoded live picture failed (%s) - using the browser viewer", exc)
+                    self._use_viewer = True
+                    self._note = "USING THE BROWSER VIEWER"
+                    return                   # the guard restarts _run, now in viewer mode
+                finally:
+                    self._live = False
+            elif quality is StreamQuality.EXPANDED:
                 def got(url: str) -> None:
                     self._live_url, self._status, self._error = url, "STREAMING", ""
                 try:
@@ -373,13 +394,11 @@ class AppleLiveScreenSource(FrameSource):
             raise nv.SourceError(str(exc)) from exc
 
     def get_stream_info(self) -> Optional[Dict[str, Any]]:
-        info = super().get_stream_info() or {}
         from app.services import atv_bridge
-        info["live_url"] = self._live_url
-        info["note"] = self._note
-        info["still_every_s"] = atv_bridge.SNAP_INTERVAL_S
-        info["stale_after_s"] = atv_bridge.SNAP_INTERVAL_S * 3
-        if self._live_url:
+        info = super().get_stream_info() or {}
+        info.update(live=self._live, live_url=self._live_url, note=self._note,
+                    still_every_s=atv_bridge.SNAP_INTERVAL_S, stale_after_s=atv_bridge.SNAP_INTERVAL_S * 3)
+        if self._live_url or self._live:
             info["state"] = "STREAMING"
         return info
 
@@ -595,6 +614,10 @@ class ScreenStreamManager:
                 out[str(did)] = {**info, "seq": f.seq if f else 0, "source": src.name,
                                  "mode": src.get_capabilities().mode.value}
         return out
+
+    def held_by(self, device_id: int) -> List[str]:
+        with self._lock:
+            return sorted(self._holders.get(device_id, {}))
 
     def active(self) -> List[int]:
         with self._lock:

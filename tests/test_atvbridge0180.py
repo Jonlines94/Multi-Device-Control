@@ -38,6 +38,14 @@ FAKE = textwrap.dedent(f'''\
         for _ in range(3):
             emit(event="frame", jpeg=j, width=640, height=360, ms=2954); time.sleep(0.05)
         sys.stdin.read()          # stop when the controller closes stdin
+    elif cmd == "video":
+        if mode in ("novideo", "fail"):
+            emit(event="error", message="NO DECODER"); sys.exit(1)
+        j = base64.b64encode(bytes.fromhex("{JPEG.hex()}")).decode()
+        emit(event="live", url="", started_s=0.4)
+        for _ in range(4):
+            emit(event="frame", jpeg=j, width=1280, height=720, live=True); time.sleep(0.05)
+        sys.stdin.read()
     elif cmd == "live":
         port = args[args.index("--port") + 1]
         emit(event="live", url="http://127.0.0.1:" + port + "/", started_s=0.5)
@@ -163,24 +171,62 @@ def test_snap_error_is_raised(tmp_path, bridge, monkeypatch):
         ab.run_snap(DEVICE, lambda b: None, threading.Event(), lambda: True)
 
 
+def _wait(fn, n=200):
+    for _ in range(n):
+        if fn():
+            return True
+        time.sleep(0.05)
+    return False
+
+
 def test_source_switches_between_stills_and_live(tmp_path, bridge):
     _ready(tmp_path)
     src = ss.source_for_device(DEVICE)
     assert isinstance(src, ss.AppleLiveScreenSource)
     assert src.start(ss.StreamQuality.TILE)
-    for _ in range(100):
-        if src.latest_frame() is not None:
-            break
-        time.sleep(0.05)
-    assert src.latest_frame() is not None and src.get_stream_info()["live_url"] == ""
-    src.start(ss.StreamQuality.EXPANDED)            # the expanded view opened: live picture instead of stills
-    for _ in range(100):
-        if src.get_stream_info()["live_url"]:
-            break
-        time.sleep(0.05)
+    assert _wait(lambda: src.latest_frame() is not None)
+    assert src.get_stream_info()["live"] is False
+    src.start(ss.StreamQuality.EXPANDED)            # the expanded view opened: decoded live frames instead of stills
+    assert _wait(lambda: src.get_stream_info()["live"])
     info = src.get_stream_info()
-    assert info["live_url"].startswith("http://127.0.0.1:") and info["stale_after_s"] >= 30
+    assert info["state"] == "STREAMING" and info["live_url"] == "" and info["stale_after_s"] >= 30
+    src.start(ss.StreamQuality.TILE)                # closed again: back to stills
+    assert _wait(lambda: not src.get_stream_info()["live"])
     src.stop()
+
+
+def test_live_falls_back_to_the_viewer_when_decoding_fails(tmp_path, bridge, monkeypatch):
+    _ready(tmp_path)
+    monkeypatch.setenv("FAKE_MODE", "novideo")
+    src = ss.source_for_device(DEVICE)
+    src.start(ss.StreamQuality.EXPANDED)
+    assert _wait(lambda: src.get_stream_info()["live_url"].startswith("http://127.0.0.1:"))
+    src.stop()
+
+
+def test_mjpeg_pushes_new_frames_and_ends_when_the_view_closes(tmp_path, bridge):
+    import asyncio
+    from app.api import screensources as api_ss
+    _ready(tmp_path)
+    dev = dict(DEVICE)
+    ss.manager.acquire("expanded:7", dev, ss.StreamQuality.EXPANDED)
+    assert _wait(lambda: ss.manager.frame(7) is not None)
+
+    class Req:
+        async def is_disconnected(self):
+            return False
+
+    async def read_two():
+        resp = await api_ss.mjpeg(7, Req())
+        it = resp.body_iterator
+        first = await it.__anext__()
+        ss.manager.release("expanded:7", 7)        # the view closes: the stream must end by itself
+        rest = [c async for c in it]
+        return first, rest
+    first, rest = asyncio.run(asyncio.wait_for(read_two(), 20))
+    assert first.startswith(b"--atvfcframe\r\nContent-Type: image/jpeg") and b"\xff\xd8" in first
+    assert isinstance(rest, list)
+    ss.manager.invalidate(7)
 
 
 def test_api_status_ddi_and_pairing(env, tmp_path, monkeypatch):
@@ -223,6 +269,6 @@ def test_api_status_ddi_and_pairing(env, tmp_path, monkeypatch):
 def test_bridge_protocol_matches_helper_source():
     """The controller and the helper agree on the command names, options and events."""
     src = (config.ROOT / "tools" / "atv_screen_bridge" / "bridge.py").read_text(encoding="utf-8")
-    for word in ('"pair"', '"snap"', '"live"', "--host", "--record", "--ddi", "--interval", "--width", "--port", "--log",
+    for word in ('"pair"', '"snap"', '"video"', '"live"', "--fps", "--host", "--record", "--ddi", "--interval", "--width", "--port", "--log",
                  'emit("need_pin")', 'emit("paired"', 'emit("frame"', 'emit("live"', 'emit("error"'):
         assert word in src, word

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.18.1 - Apple TV live view fixed
+* **The live picture no longer flashes black and white.** Two faults: the expanded view rebuilt its picture area
+  every time a device's status updated (reloading the picture each time), and the controller's own security policy
+  blocked the helper's viewer, which runs on a different local port.
+* **The live picture is now decoded by the Screen Bridge itself** (VideoToolbox on Mac, the bundled libav decoder on
+  Windows) and sent to the controller as pictures, up to 15 per second at 1280 pixels wide. The controller plays
+  them in the expanded view from its own address, so it works in the Windows and Mac windows alike - no browser video
+  codec (HEVC) is needed. If decoding ever fails before the first picture, the view falls back to the helper's own
+  viewer (now allowed by the security policy).
+* Wall tiles keep their picture when the wall redraws.
+* Network ports written down (README, "Network ports"): one TCP connection per Apple TV to port 49152 from its own
+  local port - Apple TVs never share a connection; video travels inside it; gs.apple.com:80 for the image.
+* Tests: `tests/test_atvbridge0180.py` (decoded live frames, fallback, the picture stream ending when the view closes).
+
 ## 0.18.0 - Apple TV live screen (Windows and Mac)
 * NEW screen source **Apple TV live (tvOS 27, Screen Bridge)** - proven on a real Apple TV 4K (tvOS 27.2.1) across
   VLANs from a Mac on Wi-Fi: connected in about 1 second, live video at ~56 frames per second while moving.

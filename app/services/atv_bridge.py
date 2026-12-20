@@ -9,7 +9,9 @@ object per line over stdin / stdout. One helper process serves one Apple TV.
 
     pair   once per Apple TV: the helper finds the pairing port and asks for the PIN the Apple TV shows
     snap   the Screen Wall: a small JPEG still every few seconds (frames arrive base64 - never written to disk)
-    live   the expanded view: the helper serves the live picture at http://127.0.0.1:<port>/ (tvOS 27+)
+    video  the expanded view: the live picture, decoded by the helper and sent as JPEG frames (tvOS 27+). The
+           controller re-serves them as MJPEG, which every window can show (no browser video codec needed)
+    live   fallback only: the helper's own browser viewer at http://127.0.0.1:<port>/ (needs HEVC in the browser)
 
 Apple's tvOS developer image must be on the Apple TV for pictures; it goes away when the Apple TV restarts and the
 helper puts it back from the tvOS_DDI folder chosen once (DATA_DIR/atv_bridge.json). Protected video stays black.
@@ -40,6 +42,8 @@ HELPER_NAME = "atv-screen-bridge"
 MIN_DDI_MAJOR = 27            # screen capture / live video arrived with the Xcode 27 images
 SNAP_INTERVAL_S = 15.0        # wall stills: a 4K screenshot is 9-23 MB over the network, so not too often
 SNAP_WIDTH = 640
+VIDEO_FPS = 15.0              # expanded view: decoded frames per second at most
+VIDEO_WIDTH = 1280
 
 
 class BridgeError(Exception):
@@ -410,3 +414,34 @@ def run_live(device: Dict[str, Any], on_url: Callable[[str], None], stop: thread
                 on_status(str(ev.get("text") or ""))
     finally:
         _end(proc)
+
+
+def run_video(device: Dict[str, Any], publish: Callable[[bytes], None], stop: threading.Event,
+              keep_going: Callable[[], bool], on_status: Optional[Callable[[str], None]] = None,
+              fps: float = VIDEO_FPS, width: int = VIDEO_WIDTH) -> int:
+    """The expanded view's live picture as JPEG frames (decoded by the helper). Returns how many frames arrived;
+    raises BridgeError with the helper's reason."""
+    proc = _spawn(["video", *_args(device), "--fps", f"{fps:g}", "--width", str(width)],
+                  f"bridge-video-{device['id']}.log")
+    q: "queue.Queue[Optional[Dict[str, Any]]]" = queue.Queue()
+    _reader(proc, q)
+    frames = 0
+    try:
+        while not stop.is_set() and keep_going():
+            try:
+                ev = q.get(timeout=0.25)
+            except queue.Empty:
+                continue
+            if ev is None:
+                raise BridgeError("THE LIVE PICTURE STOPPED")
+            kind = ev.get("event")
+            if kind == "frame":
+                publish(base64.b64decode(ev.get("jpeg") or ""))
+                frames += 1
+            elif kind == "error":
+                raise BridgeError(str(ev.get("message") or "THE LIVE PICTURE FAILED"))
+            elif kind == "status" and on_status:
+                on_status(str(ev.get("text") or ""))
+    finally:
+        _end(proc)
+    return frames

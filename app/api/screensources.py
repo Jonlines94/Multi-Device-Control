@@ -7,6 +7,7 @@
     DELETE /api/screen-sources/{id}            back to AUTO
     POST   /api/screen-sources/{id}/test       try the configured source: first frame, size, fps
     GET    /api/screen-sources/{id}/frame      newest frame (image/jpeg or image/png); 404 when there is none
+    GET    /api/screen-sources/{id}/mjpeg      the frames as they arrive (multipart MJPEG) - the expanded live view
     POST   /api/screen-sources/{id}/expanded   expanded view opened / closed (EXPANDED quality while open)
     GET    /api/screen-lab/methods?device_id=  POST /api/screen-lab/run  POST /confirm  GET /frame/{id}  GET /report
 """
@@ -17,7 +18,7 @@ import time
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Request
-from fastapi.responses import Response
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
 
 from app.api.deps import ApiError, db_of
@@ -164,6 +165,33 @@ async def frame(device_id: int, request: Request, test: Optional[str] = None):
         raise ApiError(404, "NO_FRAME", "NO PICTURE")
     return Response(f.data, media_type=f.mime, headers={"X-Frame-Seq": str(f.seq), "X-Frame-Time": f"{f.ts:.3f}",
                                                         "X-Frame-Size": f"{f.width}x{f.height}"})
+
+
+@router.get("/{device_id}/mjpeg")
+async def mjpeg(device_id: int, request: Request):
+    """Every new frame of a RUNNING source, pushed as multipart MJPEG (0.18.0, the Apple TV live view). Any window
+    can show it in an <img>. Ends when the viewer goes away or the source stops; nothing is stored."""
+    _need("screenwall.view")
+    boundary = "atvfcframe"
+
+    async def frames():
+        last, idle = -1, 0.0
+        while True:
+            if await request.is_disconnected():
+                return
+            f = ss.manager.frame(device_id)
+            if f is not None and f.seq != last:
+                last, idle = f.seq, 0.0
+                yield (f"--{boundary}\r\nContent-Type: {f.mime}\r\nContent-Length: {len(f.data)}\r\n\r\n"
+                       ).encode() + f.data + b"\r\n"
+            else:
+                idle += 0.03
+                if idle > 1.0 and not any(h.startswith("expanded:") for h in ss.manager.held_by(device_id)):
+                    return                   # the expanded view closed (a closed connection is not always noticed)
+            await asyncio.sleep(0.03)
+
+    return StreamingResponse(frames(), media_type=f"multipart/x-mixed-replace; boundary={boundary}",
+                             headers={"Cache-Control": "no-store"})
 
 
 @router.post("/{device_id}/expanded")

@@ -23,6 +23,7 @@ export function closeExpanded() {
   x.off.forEach((f) => f());
   clearInterval(x.timer);
   if (x.holding) api.post(`/screen-sources/${x.id}/expanded`, { visible: false }).catch(() => {});
+  const fr = x.el.querySelector('.wx-frame'); if (fr) fr.removeAttribute('src');      // ends a live MJPEG connection
   x.remote.destroy(); if (x.text) x.text.destroy();
   document.removeEventListener('keydown', x.onKey, true);
   x.el.remove();
@@ -65,8 +66,19 @@ export function openExpanded(deviceId, { onClose } = {}) {
       h('div', { class: 'wx-title' }, h('h2', { text: d.room_name, title: d.room_name }),
         h('div', { class: 'wx-sub' }, statusDot(st), h('span', { text: [d.platform, d.location_path].filter(Boolean).join('  ·  ') }), appText(d) ? h('span', { class: 'wx-app', text: appText(d) }) : null)),
       h('button', { class: 'btn quiet icon', type: 'button', 'aria-label': 'Close', title: 'Close (Esc)', onclick: closeExpanded }, icon('close', 15)));
-    clear(screen);
     const caps = X.caps;
+    const key = JSON.stringify([d.room_name, d.platform, st, caps ? caps.has_picture : null, caps ? caps.reason : null]);
+    if (caps && caps.has_picture && X.screenKey && X.screenKey.startsWith('P')) {
+      // A picture is (or will be) showing: device status updates must not tear it down - that made the live
+      // picture flash (0.18.0). Only the labels around it change.
+    } else if (X.screenKey !== (caps && caps.has_picture ? 'P' : 'N') + key) {
+      X.screenKey = (caps && caps.has_picture ? 'P' : 'N') + key;
+      drawScreen(d, st, caps);
+    }
+    drawApps(d);
+  }
+  function drawScreen(d, st, caps) {
+    clear(screen);
     if (caps && caps.has_picture) {
       screen.append(h('img', { class: 'wx-frame', alt: `Screen of ${d.room_name}` }), h('div', { class: 'wx-src' }),
         h('div', { class: 'wx-noprev wx-wait' }, h('div', { class: 'wx-np-msg', text: 'Waiting for the first picture' })));
@@ -79,6 +91,8 @@ export function openExpanded(deviceId, { onClose } = {}) {
         h('div', { class: 'wx-np-why', text: why.charAt(0) + why.slice(1).toLowerCase() + '. The remote, keyboard and applications work as usual.' }),
         h('a', { class: 'btn small', href: `#/screenlab/${d.id}`, onclick: closeExpanded, text: 'Screen source and capture lab' })));
     }
+  }
+  function drawApps(d) {
     clear(appsBox);
     if (!hasCap(d, 'APP_LAUNCH')) appsBox.append(h('div', { class: 'faint', text: capNote(d, 'APP_LAUNCH') || 'Not supported by this device.' }));
     else if (!state.favourites.length) appsBox.append(h('div', { class: 'faint', text: 'No applications yet. Add some under Applications.' }));
@@ -103,7 +117,16 @@ export function openExpanded(deviceId, { onClose } = {}) {
         const m = ((await api.get('/screen-sources/frames')).frames || {})[String(deviceId)];
         const img = screen.querySelector('.wx-frame'), tag = screen.querySelector('.wx-src'), wait = screen.querySelector('.wx-wait');
         let live = screen.querySelector('.wx-live');
-        if (m && m.live_url) {                       // Apple TV live: the Screen Bridge serves the picture itself
+        if (m && m.live && img) {                    // Apple TV live, decoded by the Screen Bridge: pushed as MJPEG
+          if (live) { live.remove(); live = null; }
+          img.style.display = '';
+          if (img.dataset.mode !== 'mjpeg') { img.dataset.mode = 'mjpeg'; img.src = `/api/screen-sources/${deviceId}/mjpeg?t=${Date.now()}`; }
+          if (wait) wait.remove();
+          tag.textContent = m.state === 'ERROR' && m.error ? m.error : `APPLE TV LIVE · ${m.width}×${m.height} · ${m.fps} FPS`;
+          return;
+        }
+        if (img && img.dataset.mode === 'mjpeg') { img.dataset.mode = ''; X.seq = null; }
+        if (m && m.live_url) {                       // fallback: the Screen Bridge's own viewer
           if (!live || live.dataset.url !== m.live_url) {
             if (live) live.remove();
             live = h('iframe', { class: 'wx-live wx-frame', src: m.live_url, title: 'Live picture', allow: 'autoplay; fullscreen' });
