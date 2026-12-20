@@ -37,8 +37,9 @@ from pathlib import Path
 from typing import Any, Optional
 
 import atvlink as L
+import fastdecode
 
-BRIDGE_VERSION = "1.2.0"
+BRIDGE_VERSION = "1.3.0"
 _out_lock = threading.Lock()
 
 
@@ -312,7 +313,12 @@ async def _stream(rsd, fps: float, width: int, stop: threading.Event, first_fram
     """Run one stream until stop. Returns False if no picture arrived within first_frame_timeout (caller may retry)."""
     from pymobiledevice3.remote.core_device.vnc_server import VncStreamServer
     server = VncStreamServer(rsd, bind="127.0.0.1", port=_free_port(), audio=False)
+    # our decoder: hardware where possible, scaled to `width` on the GPU / in the decoder, newest picture only
+    make = fastdecode.factory(width, fps, report=lambda d: emit("decoder", **d),
+                              prefer=os.environ.get("ATV_BRIDGE_DECODER", "auto"))
+    server._transcoder_cls = make
     task = asyncio.create_task(server.serve())
+    last_stats = time.perf_counter()
     t0 = time.perf_counter()
     last, announced = -1, False
     period = 1.0 / max(0.5, min(fps, 30.0))
@@ -333,6 +339,11 @@ async def _stream(rsd, fps: float, width: int, stop: threading.Event, first_fram
                     announced = True
                 emit("frame", jpeg=base64.b64encode(jpeg).decode(), width=jw, height=jh, live=True,
                      source_width=w, source_height=h)
+            elif time.perf_counter() - last_stats > 5 and make.made:     # what the decoder is doing
+                last_stats = time.perf_counter()
+                d = make.made[-1]
+                if hasattr(d, "stats"):
+                    emit("stats", **d.stats.snapshot())
             elif not announced and time.perf_counter() - t0 > first_frame_timeout:
                 if requested:
                     return False
@@ -421,6 +432,11 @@ def selftest(result_file: Optional[str]) -> int:
         request_video_size(None)
         assert sized != plain and len(sized) > len(plain) and mso.build_media_blob_video(123) == plain
         lines += [f"decoder: {dec.__module__}", "sized offer ok"]
+        here = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))
+        clip = (here / "bench" / "sample_4k.hevc").read_bytes()
+        for r in fastdecode.bench(clip, 640, 6, (["vt"] if sys.platform == "darwin" else []) + ["av"]):
+            lines.append("fast decode: " + json.dumps(r))
+            assert "error" in r or r.get("decoded", 0) >= 100, r
         lines += [f"bridge {BRIDGE_VERSION}", f"viewer resources: {len(res)}", "jpeg ok", "selftest ok"]
         code = 0
     except Exception:  # noqa: BLE001
@@ -434,10 +450,31 @@ def selftest(result_file: Optional[str]) -> int:
     return code
 
 
+def bench_cmd(argv: list) -> int:
+    """How fast this computer decodes the Apple TV's 4K stream with each decoder (a 2-second 60 fps 4K test clip
+    shipped with the bridge). Prints one JSON line per decoder."""
+    p = argparse.ArgumentParser(prog="atv-screen-bridge bench")
+    p.add_argument("--width", type=int, default=640)
+    p.add_argument("--fps", type=float, default=6.0)
+    p.add_argument("--clip", default="")
+    a = p.parse_args(argv)
+    here = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))
+    clip = Path(a.clip) if a.clip else here / "bench" / "sample_4k.hevc"
+    data = clip.read_bytes()
+    kinds = ["pmd3"] + (["vt"] if sys.platform == "darwin" else []) + ["av-sw"] + \
+        [f"av-{k}" for k in fastdecode._hw_available()]
+    emit("bench_start", clip=str(clip), cpus=os.cpu_count(), platform=sys.platform, hw=fastdecode._hw_available())
+    for r in fastdecode.bench(data, a.width, a.fps, kinds):
+        emit("bench", **r)
+    return 0
+
+
 def main(argv: Optional[list] = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv[:1] == ["--selftest"]:
         return selftest(argv[1] if len(argv) > 1 else None)
+    if argv[:1] == ["bench"]:
+        return bench_cmd(argv[1:])
     if argv[:1] == ["--version"]:
         print(BRIDGE_VERSION)
         return 0

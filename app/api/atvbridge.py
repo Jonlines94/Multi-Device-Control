@@ -8,6 +8,7 @@
     DELETE /api/atv-bridge/pair/{session}       cancel
     DELETE /api/atv-bridge/{id}/pair            forget this device's screen-view pairing
     POST   /api/atv-bridge/wall                 live Screen Wall: {wall_live, max_live_tiles, tile_fps, request_small}
+    POST   /api/atv-bridge/bench                decoding speed test on this computer + suggested live tiles
 """
 from __future__ import annotations
 
@@ -144,3 +145,12 @@ async def wall(body: WallBody):
         raise ApiError(422, "BAD_REQUEST", "TILE FRAME RATE MUST BE 1 TO 15")
     w = ab.set_wall_settings(**body.model_dump())
     return {"wall": w}
+
+
+@router.post("/bench")
+async def bench():
+    _need("screenwall.view")
+    try:
+        return await asyncio.to_thread(ab.bench, ab.TILE_WIDTH, ab.wall_settings()["tile_fps"])
+    except ab.BridgeError as exc:
+        raise ApiError(409, "BRIDGE", str(exc)) from None

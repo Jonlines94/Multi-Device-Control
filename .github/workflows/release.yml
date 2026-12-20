@@ -85,6 +85,8 @@ jobs:
           & $b --selftest bridge-selftest.txt
           Get-Content bridge-selftest.txt
           if (-not (Select-String -Path bridge-selftest.txt -Pattern "selftest ok" -Quiet)) { throw "bridge self-test failed" }
+          Write-Host "--- decoding speed on this build machine (4K test clip) ---"
+          & $b bench | Tee-Object -FilePath bridge-bench.txt
       - name: Smoke test - the built EXE must start its engine, and the window component must be bundled
         env:
           ATVFC_UPDATES: "0"
@@ -171,6 +173,8 @@ jobs:
           codesign --verify --strict --verbose=2 "$APP" || echo "::warning::codesign verify reported a problem"
           "$B/atv-screen-bridge" --selftest bridge-selftest.txt; cat bridge-selftest.txt
           grep -q "selftest ok" bridge-selftest.txt
+          echo "--- decoding speed on this build machine (4K test clip) ---"
+          "$B/atv-screen-bridge" bench | tee bridge-bench.txt
       - name: Smoke test - the built app must start its engine
         env:
           ATVFC_UPDATES: "0"

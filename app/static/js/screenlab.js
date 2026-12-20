@@ -6,7 +6,7 @@ import { state } from './state.js';
 // SCREEN CAPTURE LAB: an engineering tool. Pick a managed device, set its SCREEN SOURCE, then try every
 // legitimate capture method that applies to it. A frame only counts as PASS after the engineer confirms it matches
 // what the physical device is showing. Nothing here generates or substitutes a picture.
-const L = { id: null, data: null, runs: [], busy: false, root: null, shown: null, bridge: null, pair: null, pairTimer: null };
+const L = { id: null, data: null, runs: [], busy: false, root: null, shown: null, bridge: null, pair: null, pairTimer: null, bench: null };
 
 const MODE_LABEL = { AUTO: 'Auto', APPLE_LIVE: 'Apple TV live (tvOS 27, Screen Bridge)', APPLE_NATIVE: 'Apple native', MAC_AIRPLAY: 'Mac AirPlay (QuickTime method)', GOOGLE_NATIVE: 'Google native', NETWORK_VIDEO: 'Network video', EXTERNAL_AV: 'External AV', NONE: 'None' };
 const STATUS_CLASS = { PASS: 'ok', FRAME_RECEIVED: 'info', FAIL: 'bad', FAIL_NOT_MATCHING: 'bad', NOT_SUPPORTED: 'warn', UNAVAILABLE: 'warn', INFO: 'info', NEEDS_SETUP: 'warn' };
@@ -138,10 +138,34 @@ function bridgeBox() {
       h('div', { class: 'field' }, h('label', { text: 'Most tiles live at once' }), maxT),
       h('div', { class: 'field' }, h('label', { text: 'Tile frames per second' }), tfps)),
     h('label', { class: 'row', style: 'gap:8px;align-items:center;margin-top:6px' }, small, h('span', { text: 'Ask the Apple TVs for a smaller picture (less work for this computer)' })),
-    h('div', { class: 'row', style: 'gap:8px;margin-top:6px' }, saveW),
+    h('div', { class: 'row', style: 'gap:8px;margin-top:6px' }, saveW, benchBtn(maxT)),
+    L.bench ? benchView(L.bench, maxT) : null,
     h('span', { class: 'hint', text: `Tiles over the limit show a still every ${b.still_every_s || 15} seconds and turn live when a place frees up. Live now: ${(b.live_tiles || []).length}. The expanded view is always live.` })));
   box.append(h('div', { class: 'hint faint', text: 'Needs tvOS 27 or later. Protected video shows black.' }));
   return box;
+}
+
+// SPEED TEST (0.19.1): how fast this computer decodes an Apple TV's 4K stream, and what that means for live tiles.
+function benchBtn(maxT) {
+  const b = h('button', { class: 'btn small', text: 'Test this computer' });
+  b.onclick = () => busy(b, async () => {
+    try { L.bench = await api.post('/atv-bridge/bench', {}); draw(); } catch (e) { toast(e.message, 'error'); }
+  });
+  return b;
+}
+function benchView(r, maxT) {
+  const rows = (r.results || []).map((x) => h('tr', {},
+    h('td', { text: x.decoder }), h('td', { text: x.error ? 'not available' : `${x.decode_ms ?? '-'} ms` }),
+    h('td', { text: x.error ? '' : `${x.fps_achieved} fps` })));
+  const use = h('button', { class: 'btn small', text: `Use ${r.suggested_live_tiles} live tiles` });
+  use.onclick = () => busy(use, async () => {
+    try { await api.post('/atv-bridge/wall', { max_live_tiles: r.suggested_live_tiles }); maxT.value = r.suggested_live_tiles; toast('Saved', 'success'); } catch (e) { toast(e.message, 'error'); }
+  });
+  return h('div', { class: 'lab-sec', style: 'margin-top:8px' },
+    h('div', { text: `Best decoder here: ${r.best} (${r.hardware ? 'graphics hardware' : 'processor'}), ${r.cpus} processor cores.` }),
+    h('table', { class: 'lab-table', style: 'margin-top:6px' }, h('thead', {}, h('tr', {}, h('th', { text: 'Decoder' }), h('th', { text: 'Time per 4K frame' }), h('th', { text: 'Top speed' }))), h('tbody', {}, ...rows)),
+    h('div', { class: 'hint', style: 'margin-top:6px', text: `Estimate: about ${r.suggested_live_tiles} tiles live at once on this computer (each live Apple TV sends up to 60 frames a second while its picture moves). Check it on the Screen Wall: each tile shows its real frame rate.` }),
+    h('div', { class: 'row', style: 'gap:8px;margin-top:6px' }, use));
 }
 
 function pollPair() {

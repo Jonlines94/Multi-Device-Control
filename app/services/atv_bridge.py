@@ -422,7 +422,8 @@ def run_live(device: Dict[str, Any], on_url: Callable[[str], None], stop: thread
 def run_video(device: Dict[str, Any], publish: Callable[[bytes], None], stop: threading.Event,
               keep_going: Callable[[], bool], on_status: Optional[Callable[[str], None]] = None,
               fps: float = VIDEO_FPS, width: int = VIDEO_WIDTH, request_size: Optional[Tuple[int, int]] = None,
-              log_tag: str = "video", on_live: Optional[Callable[[Dict[str, Any]], None]] = None) -> int:
+              log_tag: str = "video", on_live: Optional[Callable[[Dict[str, Any]], None]] = None,
+              on_info: Optional[Callable[[Dict[str, Any]], None]] = None) -> int:
     """Live picture as JPEG frames (decoded by the helper): the expanded view, or a live wall tile (smaller, fewer
     frames). Returns how many frames arrived; raises BridgeError with the helper's reason."""
     extra = ["--request-size", f"{request_size[0]}x{request_size[1]}"] if request_size else []
@@ -445,6 +446,8 @@ def run_video(device: Dict[str, Any], publish: Callable[[bytes], None], stop: th
                 frames += 1
             elif kind == "live" and on_live:
                 on_live(ev)
+            elif kind in ("decoder", "stats") and on_info:
+                on_info(ev)
             elif kind == "error":
                 raise BridgeError(str(ev.get("message") or "THE LIVE PICTURE FAILED"))
             elif kind == "status" and on_status:
@@ -502,3 +505,50 @@ def live_slot_free() -> bool:
 def live_tiles() -> List[int]:
     with _slots_lock:
         return sorted(_live_tiles)
+
+
+# ------------------------------------------------------------------------------------------- speed test
+def hardware_decoder(name: str) -> bool:
+    n = (name or "").lower()
+    return "videotoolbox" in n or (n.startswith("libav-") and "software" not in n)
+
+
+def bench(width: int = TILE_WIDTH, fps: float = 6.0, timeout: float = 240) -> Dict[str, Any]:
+    """Run the helper's decoding speed test (a 2-second 60 fps 4K clip) and suggest how many live tiles this computer
+    can carry. The suggestion is an estimate from the measurement, labelled as such."""
+    cmd = helper_command()
+    if cmd is None:
+        raise BridgeError(available()[1])
+    flags = 0x08000000 if sys.platform == "win32" else 0
+    try:
+        p = subprocess.run([*cmd, "bench", "--width", str(width), "--fps", f"{fps:g}"], capture_output=True, text=True,
+                           encoding="utf-8", timeout=timeout, creationflags=flags, check=False)
+    except subprocess.TimeoutExpired:
+        raise BridgeError("THE SPEED TEST DID NOT FINISH IN TIME") from None
+    start: Dict[str, Any] = {}
+    results: List[Dict[str, Any]] = []
+    for line in (p.stdout or "").splitlines():
+        if line.startswith("{"):
+            try:
+                ev = json.loads(line)
+            except ValueError:
+                continue
+            if ev.get("event") == "bench_start":
+                start = ev
+            elif ev.get("event") == "bench":
+                results.append(ev)
+    ok = [r for r in results if "error" not in r and r.get("decoded")]
+    if not ok:
+        raise BridgeError("THE SPEED TEST GAVE NO RESULT")
+    best = min(ok, key=lambda r: (not hardware_decoder(r["decoder"]), r.get("decode_ms", 999)))
+    cpus = int(start.get("cpus") or os.cpu_count() or 4)
+    # A live Apple TV sends up to 60 frames a second while the picture moves (almost none while still): assume an
+    # average of 30 while moving. Leave 40 % of the computer free for everything else.
+    per_stream_ms = float(best.get("decode_ms") or 10) * 30 + float(best.get("convert_ms") or 5) * fps
+    hw = hardware_decoder(best["decoder"])
+    estimate = int((cpus * 1000 * 0.6) / max(per_stream_ms, 1))
+    if hw:
+        estimate = max(estimate, 12)       # the decoding itself is on the graphics hardware
+    return {"cpus": cpus, "platform": start.get("platform"), "hardware_types": start.get("hw") or [],
+            "results": results, "best": best["decoder"], "hardware": hw,
+            "suggested_live_tiles": max(1, min(estimate, 40)), "per_stream_ms_per_s": round(per_stream_ms)}

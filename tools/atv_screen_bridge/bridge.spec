@@ -16,9 +16,10 @@ for pkg in ("pymobiledevice3", "pmd_pytcp", "pytun_pmd3", "developer_disk_image"
         continue
     datas += d; binaries += b; hidden += h
 datas += copy_metadata("pymobiledevice3", recursive=True)
-datas += [(str(HERE / "LICENSE-GPL-NOTICE.txt"), ".")]
+datas += [(str(HERE / "LICENSE-GPL-NOTICE.txt"), "."), (str(HERE / "bench" / "sample_4k.hevc"), "bench")]
 
-a = Analysis([str(HERE / "bridge.py")], pathex=[str(HERE)], binaries=binaries, datas=datas, hiddenimports=hidden,
+a = Analysis([str(HERE / "bridge.py")], pathex=[str(HERE)], binaries=binaries, datas=datas,
+             hiddenimports=hidden + ["fastdecode", "atvlink"],
              excludes=["pytest", "IPython", "matplotlib", "tkinter"], noarchive=False)
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="atv-screen-bridge", console=True, upx=False)

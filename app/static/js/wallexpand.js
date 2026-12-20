@@ -122,7 +122,7 @@ export function openExpanded(deviceId, { onClose } = {}) {
           img.style.display = '';
           if (img.dataset.mode !== 'mjpeg') { img.dataset.mode = 'mjpeg'; img.src = `/api/screen-sources/${deviceId}/mjpeg?t=${Date.now()}`; }
           if (wait) wait.remove();
-          tag.textContent = m.state === 'ERROR' && m.error ? m.error : `APPLE TV LIVE · ${m.width}×${m.height} · ${m.fps} FPS`;
+          tag.textContent = m.state === 'ERROR' && m.error ? m.error : `APPLE TV LIVE · ${m.width}×${m.height} · ${m.fps} FPS${m.decoder ? (m.gpu ? ' · GPU' : ' · CPU') : ''}`;
           return;
         }
         if (img && img.dataset.mode === 'mjpeg') { img.dataset.mode = ''; X.seq = null; }

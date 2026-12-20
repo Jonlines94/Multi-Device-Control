@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.19.1 - Faster live decoding, on the graphics hardware where possible
+* **New decoder in the Screen Bridge.** pymobiledevice3's own decoder turned every 4K frame into a full 4K picture
+  (33 MB) and copied it three times: on a test machine it managed only ~17 frames a second, below the Apple TV's
+  60 - so pictures fell behind and the delay grew. The new one:
+  * **Mac**: VideoToolbox decodes in hardware **and scales on the GPU** to the size needed (640 px for a tile,
+    1280 px for the expanded view), so only the small picture reaches the program.
+  * **Windows**: hardware decoding through the graphics card (d3d11va, then dxva2, Intel Quick Sync, NVIDIA,
+    AMD - whichever the PC has), otherwise the processor; then one combined scale and colour conversion.
+  * Hands over only the newest picture, at most the frame rate asked for, so a busy moment never builds a queue of
+    old pictures. On the same test machine (processor only): ~75 frames a second, no backlog, last picture within
+    0.1 s.
+* **Test this computer** (Screen Capture Lab -> Screen Wall): decodes a 4K test clip with every decoder this
+  computer has, shows the time per frame, says whether the graphics hardware is used, and suggests how many tiles
+  can be live at once (an estimate - each tile shows its real frame rate on the wall).
+* Live tiles and the expanded view now show **GPU** or **CPU** next to the frame rate.
+* If the new decoder cannot start, the bridge uses pymobiledevice3's own decoder as before.
+
 ## 0.19.0 - Live Screen Wall
 * **Screen Wall tiles can now be live**, not just stills: each Apple TV on *Apple TV live* streams a small live
   picture (640 px, 6 frames per second by default) decoded by its Screen Bridge helper.

@@ -346,6 +346,8 @@ class AppleLiveScreenSource(FrameSource):
         self._live_count = 0
         self._tile_stills = False    # a live tile that failed before its first picture shows stills instead
         self._source_size = ""
+        self._decoder = ""
+        self._decode = {}
         self._note = ""
 
     def get_capabilities(self) -> ScreenCapabilities:
@@ -374,7 +376,7 @@ class AppleLiveScreenSource(FrameSource):
                 self._live_count = 0
                 try:
                     atv_bridge.run_video(self.device, self._publish_live, self._stop, same, self._status_note,
-                                         on_live=self._on_live)
+                                         on_live=self._on_live, on_info=self._on_info)
                 except atv_bridge.BridgeError as exc:
                     if self._live_count or "PAIR" in str(exc) or "IMAGE" in str(exc) or "TVOS 27" in str(exc):
                         raise                # a real reason the viewer would hit too: report it
@@ -411,7 +413,7 @@ class AppleLiveScreenSource(FrameSource):
                                  lambda: same() and atv_bridge.wall_settings()["wall_live"], self._status_note,
                                  fps=w["tile_fps"], width=atv_bridge.TILE_WIDTH, log_tag="tile",
                                  request_size=atv_bridge.TILE_REQUEST_SIZE if w["request_small"] else None,
-                                 on_live=self._on_live)
+                                 on_live=self._on_live, on_info=self._on_info)
         except atv_bridge.BridgeError as exc:
             if self._live_count or "PAIR" in str(exc) or "IMAGE" in str(exc):
                 raise
@@ -425,9 +427,17 @@ class AppleLiveScreenSource(FrameSource):
     def _on_live(self, ev: Dict[str, Any]) -> None:
         self._source_size = f"{ev.get('source_width')}x{ev.get('source_height')}"
 
+    def _on_info(self, ev: Dict[str, Any]) -> None:
+        if ev.get("event") == "decoder":
+            self._decoder = str(ev.get("decoder") or "")
+        else:
+            self._decode = {k: ev.get(k) for k in ("decoded", "emitted", "errors", "decode_ms", "convert_ms",
+                                                   "backlog_max")}
+
     def get_stream_info(self) -> Optional[Dict[str, Any]]:
         from app.services import atv_bridge
         info = super().get_stream_info() or {}
+        info.update(decoder=self._decoder, gpu=atv_bridge.hardware_decoder(self._decoder), decode=self._decode)
         info.update(live=self._live, live_url=self._live_url, note=self._note, source_size=self._source_size,
                     tile_live=self._live and self._quality is StreamQuality.TILE,
                     still_every_s=atv_bridge.SNAP_INTERVAL_S, stale_after_s=atv_bridge.SNAP_INTERVAL_S * 3)

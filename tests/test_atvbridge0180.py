@@ -43,10 +43,17 @@ FAKE = textwrap.dedent(f'''\
             emit(event="error", message="NO DECODER"); sys.exit(1)
         j = base64.b64encode(bytes.fromhex("{JPEG.hex()}")).decode()
         req = args[args.index("--request-size") + 1] if "--request-size" in args else ""
+        emit(event="decoder", decoder="videotoolbox-640x360", source="3840x2160", output="640x360")
         emit(event="live", url="", started_s=0.4, source_width=1280 if req else 3840, source_height=720 if req else 2160)
+        emit(event="stats", decoder="videotoolbox-640x360", decoded=10, emitted=3, errors=0, decode_ms=2.1, convert_ms=0.4, backlog_max=0)
         for _ in range(4):
             emit(event="frame", jpeg=j, width=640, height=360, live=True); time.sleep(0.05)
         sys.stdin.read()
+    elif cmd == "bench":
+        emit(event="bench_start", cpus=8, platform="win32", hw=["d3d11va"])
+        emit(event="bench", decoder="hevc_av-fullsize", frames=121, fps_achieved=17.0, pictures=120)
+        emit(event="bench", decoder="libav-software", frames=121, fps_achieved=75.0, decoded=120, decode_ms=10.0, convert_ms=4.0)
+        emit(event="bench", decoder="libav-d3d11va", frames=121, fps_achieved=200.0, decoded=120, decode_ms=3.0, convert_ms=4.0)
     elif cmd == "live":
         port = args[args.index("--port") + 1]
         emit(event="live", url="http://127.0.0.1:" + port + "/", started_s=0.5)
@@ -298,3 +305,21 @@ def test_wall_settings_are_checked(tmp_path, bridge):
     assert w["max_live_tiles"] == 40 and w["tile_fps"] == 15.0
     assert ab.set_wall_settings(wall_live=False)["wall_live"] is False
     assert not ab.take_live_slot(1)
+
+
+def test_decoder_is_reported(tmp_path, bridge):
+    _ready(tmp_path)
+    ab.set_wall_settings(wall_live=True, max_live_tiles=2)
+    src = ss.source_for_device(DEVICE)
+    src.start(ss.StreamQuality.TILE)
+    assert _wait(lambda: src.get_stream_info()["decode"].get("decode_ms") == 2.1)
+    info = src.get_stream_info()
+    assert info["decoder"].startswith("videotoolbox") and info["gpu"] is True
+    src.stop()
+
+
+def test_speed_test_suggests_live_tiles(bridge):
+    r = ab.bench()
+    assert r["best"] == "libav-d3d11va" and r["hardware"] is True and r["cpus"] == 8
+    assert 12 <= r["suggested_live_tiles"] <= 40
+    assert ab.hardware_decoder("libav-software") is False and ab.hardware_decoder("videotoolbox-640x360") is True
