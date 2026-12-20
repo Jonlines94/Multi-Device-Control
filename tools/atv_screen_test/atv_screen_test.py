@@ -34,7 +34,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-TOOL_VERSION = "1.2.0"
+TOOL_VERSION = "1.3.0"
 TITLE = "Apple TV Screen Test"
 SCREENSHOT_SECONDS = 20
 N = 5 if sys.platform == "darwin" else 4      # number of steps shown
@@ -67,6 +67,9 @@ class Ui:
 
     def ask_pin(self) -> str:
         return ""
+
+    def ask_text(self, title: str, text: str, initial: str = "") -> str:
+        return initial
 
     def finished(self, ok: bool) -> None:
         pass
@@ -216,6 +219,11 @@ class TkUi(Ui):
             "Apple TV PIN", "Type the PIN shown on the TV:", parent=self.root))
         return (pin or "").strip()
 
+    def ask_text(self, title: str, text: str, initial: str = "") -> str:
+        from tkinter import simpledialog
+        value = self.modal(lambda: simpledialog.askstring(title, text, initialvalue=initial, parent=self.root))
+        return (value or "").strip()
+
     def finished(self, ok: bool) -> None:
         def done() -> None:
             self.folder_btn.configure(state="normal")
@@ -337,15 +345,24 @@ async def pair_new(before: set[str]) -> str:
                     "On the Apple TV you want to test, open:\n\n"
                     "Settings  >  Remotes and Devices  >  Remote App and Devices\n\n"
                     "Stay on that screen, then click OK here.")
+    how = await in_thread(UI.choose, "How should the Apple TV be found?",
+                          "If this computer is on a different VLAN from the Apple TVs, choose the second option "
+                          "and type the Apple TV's IP address or its VLAN's range.",
+                          ["Search automatically (this computer is on the same VLAN as the Apple TV)",
+                           "Type an IP address or VLAN range (e.g. 10.48.52.162 or 10.48.52.0/24)"])
+    if how is None:
+        raise Stop("No search method was chosen.")
     devices = []
-    for attempt in range(12):
-        say("Looking for Apple TVs on the network..." if attempt == 0 else "  still looking...")
-        devices = _group_manual_pairing_devices(await browse_remotepairing_manual_pairing(timeout=5), None, None)
-        if devices:
-            break
+    if how == 0:
+        for attempt in range(4):
+            say("Looking for Apple TVs on the network..." if attempt == 0 else "  still looking...")
+            devices = _group_manual_pairing_devices(await browse_remotepairing_manual_pairing(timeout=5), None, None)
+            if devices:
+                break
+        if not devices:
+            say("No Apple TV answered automatically. That is normal when it is on another VLAN.")
     if not devices:
-        raise Stop("No Apple TV was found in pairing mode. Check that the Apple TV is on 'Remote App and Devices' "
-                   "and that this computer is on the same network.")
+        return await pair_by_address(before)
     if len(devices) == 1:
         device = devices[0]
     else:
@@ -382,16 +399,317 @@ async def pair_new(before: set[str]) -> str:
     return new[0]
 
 
+# ================================================================== reaching an Apple TV by IP address
+#
+# Automatic search uses Bonjour (multicast), which does not cross VLANs unless the network's mDNS gateway
+# forwards the "_remotepairing" services. Typing an address skips Bonjour: an AirPlay check (TCP 7000) finds the
+# Apple TVs in a range and reads their names, then a port search over 49152-65535 finds the ports that speak
+# Apple's RemotePairing protocol (the ports change, so they are searched for, then remembered).
+
+AIRPLAY_PORT = 7000
+DYNAMIC_PORTS = range(49152, 65536)
+MAX_RANGE_HOSTS = 1024
+
+
+def address_book_path() -> Path:
+    from pymobiledevice3.common import get_home_folder
+    return Path(get_home_folder()) / "atv_screen_test_addresses.json"
+
+
+def load_addresses() -> dict[str, dict[str, Any]]:
+    import json
+    try:
+        data = json.loads(address_book_path().read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_address(identifier: str, host: str, ports: list[int], name: str = "") -> None:
+    import json
+    book = load_addresses()
+    book[identifier] = {"host": host, "ports": sorted(set(ports)), "name": name}
+    try:
+        address_book_path().write_text(json.dumps(book, indent=2), encoding="utf-8")
+    except OSError as exc:
+        logging.warning("could not save the address book: %r", exc)
+
+
+def parse_targets(text: str) -> list[str]:
+    """'10.48.52.162', '10.48.52.0/24', '10.48.52.10-60', '10.48.52.10-10.48.52.60', or several, comma-separated."""
+    import ipaddress
+    hosts: list[str] = []
+    for part in text.replace(";", ",").replace(" ", ",").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if "/" in part:
+            net = ipaddress.ip_network(part, strict=False)
+            if net.num_addresses > MAX_RANGE_HOSTS + 2:
+                raise ValueError(f"{part} is too big - use a range of at most {MAX_RANGE_HOSTS} addresses (/22).")
+            hosts += [str(h) for h in (net.hosts() if net.num_addresses > 2 else net)]
+        elif "-" in part:
+            a, b = (s.strip() for s in part.split("-", 1))
+            start = ipaddress.ip_address(a)
+            end = ipaddress.ip_address(b) if "." in b or ":" in b else ipaddress.ip_address(
+                a.rsplit(".", 1)[0] + "." + b)
+            if int(end) < int(start) or int(end) - int(start) >= MAX_RANGE_HOSTS:
+                raise ValueError(f"{part} is not a usable range (at most {MAX_RANGE_HOSTS} addresses).")
+            hosts += [str(ipaddress.ip_address(i)) for i in range(int(start), int(end) + 1)]
+        else:
+            hosts.append(str(ipaddress.ip_address(part)))
+    seen: set[str] = set()
+    return [h for h in hosts if not (h in seen or seen.add(h))]
+
+
+async def tcp_open(host: str, port: int, timeout: float) -> bool:
+    try:
+        _r, w = await asyncio.wait_for(asyncio.open_connection(host, port), timeout=timeout)
+    except (OSError, asyncio.TimeoutError):
+        return False
+    w.close()
+    try:
+        await asyncio.wait_for(w.wait_closed(), timeout=1)
+    except BaseException:  # noqa: BLE001
+        pass
+    return True
+
+
+async def airplay_name(host: str, timeout: float = 3.0) -> str:
+    """The Apple TV's name from its AirPlay /info page ('' if it does not say)."""
+    import plistlib
+    try:
+        r, w = await asyncio.wait_for(asyncio.open_connection(host, AIRPLAY_PORT), timeout=timeout)
+    except (OSError, asyncio.TimeoutError):
+        return ""
+    try:
+        w.write(f"GET /info HTTP/1.1\r\nHost: {host}:{AIRPLAY_PORT}\r\nUser-Agent: AirPlay/690.7.1\r\n"
+                "Connection: close\r\n\r\n".encode())
+        await w.drain()
+        head = await asyncio.wait_for(r.readuntil(b"\r\n\r\n"), timeout=timeout)
+        length = 0
+        for line in head.decode("latin-1").split("\r\n"):
+            if line.lower().startswith("content-length:"):
+                length = int(line.split(":", 1)[1])
+        body = await asyncio.wait_for(r.readexactly(length) if length else r.read(65536), timeout=timeout)
+        info = plistlib.loads(body)
+        return str(info.get("name") or info.get("model") or "")
+    except Exception as exc:  # noqa: BLE001
+        logging.debug("AirPlay /info from %s failed: %r", host, exc)
+        return ""
+    finally:
+        w.close()
+
+
+async def find_apple_tvs(hosts: list[str]) -> list[tuple[str, str]]:
+    """(address, name) of every host in the list that answers on AirPlay."""
+    sem = asyncio.Semaphore(128)
+
+    async def check(h: str) -> Optional[tuple[str, str]]:
+        async with sem:
+            if not await tcp_open(h, AIRPLAY_PORT, 1.5):
+                return None
+            return h, await airplay_name(h)
+    found = [x for x in await asyncio.gather(*(check(h) for h in hosts)) if x]
+    return sorted(found, key=lambda x: tuple(int(p) for p in x[0].split(".")) if "." in x[0] else (0,))
+
+
+async def open_dynamic_ports(host: str) -> list[int]:
+    sem = asyncio.Semaphore(400 if sys.platform == "win32" else 600)
+    done = 0
+    total = len(DYNAMIC_PORTS)
+
+    async def probe(p: int) -> Optional[int]:
+        nonlocal done
+        async with sem:
+            ok = await tcp_open(host, p, 1.2)
+            done += 1
+            if done % 4096 == 0:
+                say(f"  checked {done:,} of {total:,} ports...")
+            return p if ok else None
+    return [p for p in await asyncio.gather(*(probe(p) for p in DYNAMIC_PORTS)) if p]
+
+
+async def remotepairing_peer(host: str, port: int) -> Optional[dict[str, Any]]:
+    """peerDeviceInfo if this port speaks RemotePairing (the handshake only - nothing is paired or changed)."""
+    from pymobiledevice3.remote.tunnel_service import RemotePairingManualPairingService
+    svc = RemotePairingManualPairingService("probe", host, port, connect_timeout=3)
+    try:
+        await svc.open_stream()
+        await asyncio.wait_for(svc._attempt_pair_verify(), timeout=4)
+        return dict((svc.handshake_info or {}).get("peerDeviceInfo") or {}) or {"identifier": ""}
+    except Exception as exc:  # noqa: BLE001
+        logging.debug("port %s:%s is not RemotePairing: %r", host, port, exc)
+        return None
+    finally:
+        try:
+            await asyncio.wait_for(svc.close(), timeout=2)
+        except BaseException:  # noqa: BLE001
+            pass
+
+
+async def remotepairing_ports(host: str) -> list[tuple[int, dict[str, Any]]]:
+    say(f"Searching {host} for its pairing ports (49152-65535, up to about a minute)...")
+    t0 = time.perf_counter()
+    open_ports = await open_dynamic_ports(host)
+    logging.info("open dynamic ports on %s: %s", host, open_ports)
+    found = []
+    for p, peer in zip(open_ports, await asyncio.gather(*(remotepairing_peer(host, p) for p in open_ports))):
+        if peer is not None:
+            found.append((p, peer))
+    note(f"Port search on {host}: {len(open_ports)} open, RemotePairing on "
+         f"{', '.join(str(p) for p, _ in found) or 'none'} ({time.perf_counter() - t0:.0f} s)")
+    return found
+
+
+def _manual_pairing_service_class():
+    from pymobiledevice3.remote.tunnel_service import RemotePairingManualPairingService
+
+    class AddressPairing(RemotePairingManualPairingService):
+        """Pairs by address alone: the identifier comes from the Apple TV's own handshake, not from Bonjour."""
+
+        @property
+        def remote_identifier(self) -> str:
+            info = getattr(self, "handshake_info", None) or {}
+            return (info.get("peerDeviceInfo") or {}).get("identifier") or self._remote_identifier
+    return AddressPairing
+
+
+async def ask_for_host(prompt_extra: str = "") -> tuple[str, str]:
+    """Ask for an address or range; returns (address, name) of the chosen Apple TV."""
+    last = load_addresses()
+    initial = next((v.get("host", "") for v in last.values()), "")
+    initial = initial.rsplit(".", 1)[0] + ".0/24" if initial.count(".") == 3 else ""
+    while True:
+        text = await in_thread(UI.ask_text, "Apple TV address",
+                               (prompt_extra + "\n\n" if prompt_extra else "") +
+                               "Type the Apple TV's IP address, or its VLAN range to search:\n\n"
+                               "   10.48.52.162          one Apple TV\n"
+                               "   10.48.52.0/24         the whole VLAN\n"
+                               "   10.48.52.100-180      part of it", initial)
+        if not text:
+            raise Stop("No address was typed.")
+        try:
+            hosts = parse_targets(text)
+        except ValueError as exc:
+            await in_thread(UI.info, TITLE, f"That address was not understood:\n\n{exc}")
+            continue
+        if not hosts:
+            continue
+        if len(hosts) == 1:
+            name = await airplay_name(hosts[0])
+            return hosts[0], name
+        say(f"Checking {len(hosts)} addresses for Apple TVs (AirPlay)...")
+        found = await find_apple_tvs(hosts)
+        note(f"Range {text}: {len(found)} Apple TV(s) answered on AirPlay")
+        if not found:
+            await in_thread(UI.info, TITLE,
+                            f"No Apple TV answered in {text}.\n\nCheck the range, and that this computer can reach "
+                            "that VLAN (routing and firewall rules between the VLANs).")
+            continue
+        i = await in_thread(UI.choose, "Choose the Apple TV",
+                            f"{len(found)} Apple TV(s) found. Pick the one showing 'Remote App and Devices':",
+                            [f"{n or '(name not shared)'}   ({h})" for h, n in found])
+        if i is None:
+            raise Stop("No Apple TV was chosen.")
+        return found[i]
+
+
+async def pair_by_address(before: set[str]) -> str:
+    from pymobiledevice3.exceptions import RemotePairingCompletedError
+    from pymobiledevice3.pair_records import iter_remote_paired_identifiers
+
+    host, name = await ask_for_host()
+    label = f"{name} ({host})" if name else host
+    if not await tcp_open(host, AIRPLAY_PORT, 3) and not await tcp_open(host, 49152, 3):
+        note(f"{host} did not answer on AirPlay (7000) - continuing with the port search anyway")
+    ports = await remotepairing_ports(host)
+    if not ports:
+        raise Stop(f"{label} has no pairing port open.\n\nCheck that the Apple TV is still on 'Remote App and "
+                   "Devices', then start the test again. If it still fails, the network between this computer and "
+                   "the Apple TV is blocking TCP ports 49152-65535.")
+    say(f"Pairing with {label}. A PIN appears on the TV - type it in the box that opens.")
+    builtins.input = lambda prompt="": UI.ask_pin()  # type: ignore[assignment]
+    cls = _manual_pairing_service_class()
+    identifier = ""
+    for port, peer in ports:
+        service = cls(peer.get("identifier") or "unknown", host, port, connect_timeout=5)
+        try:
+            await service.open_stream()
+            async with service:
+                try:
+                    await service.connect(autopair=True)
+                except RemotePairingCompletedError:
+                    pass
+            identifier = service.remote_identifier
+            break
+        except Exception as exc:  # noqa: BLE001
+            logging.warning("pairing on %s:%s failed: %r", host, port, exc)
+            say(f"  port {port} did not pair ({type(exc).__name__}) - trying the next one")
+    after = set(iter_remote_paired_identifiers())
+    new = sorted(after - before) or ([identifier] if identifier in after else [])
+    if not new:
+        raise Stop("Pairing did not complete. Start the test again and type the PIN shown on the TV.")
+    save_address(new[0], host, [p for p, _ in ports], name)
+    note(f"Paired with: {label}")
+    return new[0]
+
+
 # ================================================================== step 2: connect
 
-async def connect(record: str):
+async def _open_tunnel(record: str, address: Optional[tuple[str, int]]):
     from pymobiledevice3.remote.userspace_tunnel import UserspaceRsdTunnel
+    tunnel = UserspaceRsdTunnel(serial=record, remotepairing=True, remotepairing_address=address)
+    try:
+        return tunnel, await tunnel.aopen()
+    except BaseException:
+        try:
+            await asyncio.wait_for(tunnel.aclose(), timeout=5)
+        except BaseException:  # noqa: BLE001
+            pass
+        raise
 
+
+async def _tunnel_by_address(record: str, host: str, ports: list[int]):
+    for port in ports:
+        say(f"  trying {host} port {port}...")
+        try:
+            return await _open_tunnel(record, (host, port))
+        except Exception as exc:  # noqa: BLE001
+            logging.info("tunnel via %s:%s failed: %r", host, port, exc)
+    return None
+
+
+async def connect(record: str):
     heading(f"Step 2 of {N} - Connect")
     say("Opening a secure connection to the Apple TV (no administrator rights needed)...")
     t0 = time.perf_counter()
-    tunnel = UserspaceRsdTunnel(serial=record, remotepairing=True)
-    rsd = await tunnel.aopen()
+    saved = load_addresses().get(record)
+    opened = None
+    if saved and saved.get("host"):
+        host = saved["host"]
+        opened = await _tunnel_by_address(record, host, list(saved.get("ports") or []))
+        if opened is None:   # the ports change when the Apple TV restarts: search again
+            found = [p for p, _ in await remotepairing_ports(host)]
+            opened = await _tunnel_by_address(record, host, [p for p in found if p not in (saved.get("ports") or [])]
+                                              or found)
+            if opened is not None:
+                save_address(record, host, found, saved.get("name", ""))
+    if opened is None and not saved:
+        try:
+            opened = await _open_tunnel(record, None)    # Bonjour (same VLAN)
+        except Exception as exc:  # noqa: BLE001
+            logging.info("Bonjour connect failed: %r", exc)
+            say("The Apple TV did not answer automatically (normal on another VLAN).")
+            host, name = await ask_for_host("The Apple TV did not answer automatically.")
+            found = [p for p, _ in await remotepairing_ports(host)]
+            opened = await _tunnel_by_address(record, host, found)
+            if opened is not None:
+                save_address(record, host, found, name)
+    if opened is None:
+        raise Stop("Could not connect to the paired Apple TV. Check it is switched on and that this computer can "
+                   "reach it (TCP ports 49152-65535), then start the test again.")
+    tunnel, rsd = opened
     props = (rsd.peer_info or {}).get("Properties", {})
     note(f"Connected in {time.perf_counter() - t0:.1f} s")
     note(f"Device: {props.get('DeviceName') or props.get('ProductType', '?')}   model {props.get('ProductType', '?')}"
@@ -656,6 +974,12 @@ def selftest(result_file: Optional[str]) -> int:
         res = [f.name for f in importlib.resources.files("pymobiledevice3.resources").iterdir()]
         assert "serve_web" in res, f"the live viewer files are missing from pymobiledevice3 resources: {res}"
         lines.append(f"viewer resources: {len(res)}")
+        assert parse_targets("10.48.52.162") == ["10.48.52.162"]
+        assert len(parse_targets("10.48.52.0/24")) == 254
+        assert parse_targets("10.48.52.10-12") == ["10.48.52.10", "10.48.52.11", "10.48.52.12"]
+        assert _manual_pairing_service_class().__name__ == "AddressPairing"
+        address_book_path()
+        lines.append("address entry ok")
         list(iter_remote_paired_identifiers())
         try:   # exercises the Bonjour stack; a host without IPv6 networking is not a packaging fault
             found = asyncio.run(browse_remotepairing_manual_pairing(timeout=1))
@@ -696,7 +1020,8 @@ def main() -> int:
     ui.log("  - whether live video of its screen works (tvOS 27 or later), and how smooth it is")
     ui.log("")
     ui.log("Before you start:")
-    ui.log("  - this computer must be on the same network as the Apple TV (wired is best)")
+    ui.log("  - this computer must be able to reach the Apple TV (wired is best)")
+    ui.log("  - on a different VLAN? You can type the Apple TV's IP address or VLAN range (e.g. 10.48.52.0/24)")
     ui.log("  - have the Apple TV remote to hand")
     ui.log("  - films and protected video show as black - that is expected")
     ui.log("")
