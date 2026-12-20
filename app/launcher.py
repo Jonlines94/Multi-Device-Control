@@ -77,6 +77,8 @@ def open_when_ready(url: str, host: str, port: int, open_browser: bool, stop: th
 
 
 def main() -> int:
+    from app.services.winproc import hide_child_windows
+    hide_child_windows()          # Windows: no console window from anything this app starts
     parser = argparse.ArgumentParser(description="Streaming Device Fleet Controller launcher")
     parser.add_argument("--no-browser", action="store_true", help="do not open the browser")
     parser.add_argument("--demo", action="store_true",

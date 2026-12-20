@@ -40,7 +40,7 @@ from typing import Any, Optional
 import atvlink as L
 import fastdecode
 
-BRIDGE_VERSION = "1.3.2"
+BRIDGE_VERSION = "1.3.3"
 _out_lock = threading.Lock()
 
 
@@ -224,6 +224,10 @@ def _self_cmd() -> list:
     return [sys.executable, str(Path(__file__).resolve())]
 
 
+# This helper runs with no console window; a console program it starts would get a NEW visible window on Windows.
+NO_WINDOW = {"creationflags": 0x08000000} if sys.platform == "win32" else {}
+
+
 def _clip() -> bytes:
     here = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))
     return (here / "bench" / "sample_4k.hevc").read_bytes()
@@ -260,7 +264,7 @@ def vt_plan() -> str:
     for mode, kind in (("scaled", "vt"), ("full", "vt-full")):
         try:
             p = subprocess.run([*_self_cmd(), "probe-decoder", kind], capture_output=True, text=True, timeout=90,
-                               check=False)
+                               check=False, **NO_WINDOW)
             logging.info("decoder probe %s: exit %s %s", kind, p.returncode, (p.stdout or "")[-300:])
             if p.returncode == 0 and "probe ok" in (p.stdout or ""):
                 r = json.loads(next(x for x in p.stdout.splitlines() if x.startswith("{")))
@@ -511,7 +515,7 @@ def selftest(result_file: Optional[str]) -> int:
         passed = []
         for m in modes:
             p = subprocess.run([*_self_cmd(), "probe-decoder", m], capture_output=True, text=True, timeout=120,
-                               check=False)
+                               check=False, **NO_WINDOW)
             res = next((x for x in (p.stdout or "").splitlines() if x.startswith("{")), f"(exit {p.returncode})")
             lines.append(f"fast decode {m}: exit {p.returncode} {res}")
             if p.returncode == 0:
@@ -552,7 +556,7 @@ def bench_cmd(argv: list) -> int:
     for kind in kinds:            # each in its own process: a decoder that crashes cannot stop the others
         try:
             p = subprocess.run([*_self_cmd(), "bench-one", kind, str(a.width), f"{a.fps:g}", str(clip)],
-                               capture_output=True, text=True, timeout=180, check=False)
+                               capture_output=True, text=True, timeout=180, check=False, **NO_WINDOW)
             line = next((x for x in reversed((p.stdout or "").splitlines()) if x.startswith("{")), "")
             emit("bench", **(json.loads(line) if line else {"decoder": kind, "error": f"crashed (exit {p.returncode})"}))
         except Exception as exc:  # noqa: BLE001
@@ -560,7 +564,28 @@ def bench_cmd(argv: list) -> int:
     return 0
 
 
+def _hide_child_windows() -> None:
+    """Windows: this helper runs without a console, so any console program started from inside it (by us or by a
+    library) would get a NEW visible window. Make CREATE_NO_WINDOW the default for every child process."""
+    if sys.platform != "win32":
+        return
+    import subprocess
+    if getattr(subprocess.Popen, "_bridge_no_window", False):
+        return
+    original = subprocess.Popen.__init__
+
+    def __init__(self, *args, **kwargs):  # type: ignore[no-untyped-def]
+        flags = kwargs.get("creationflags", 0) or 0
+        if not flags & (0x00000008 | 0x00000010):
+            kwargs["creationflags"] = flags | 0x08000000
+        original(self, *args, **kwargs)
+
+    subprocess.Popen.__init__ = __init__  # type: ignore[method-assign]
+    subprocess.Popen._bridge_no_window = True  # type: ignore[attr-defined]
+
+
 def main(argv: Optional[list] = None) -> int:
+    _hide_child_windows()
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv[:1] == ["--selftest"]:
         return selftest(argv[1] if len(argv) > 1 else None)

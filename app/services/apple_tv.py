@@ -128,19 +128,34 @@ FACADE_INTERFACES = ("remote_control", "apps", "keyboard", "power", "features", 
 # --------------------------------------------------------------------------- #
 # Pure helpers (shared with the CLI)
 # --------------------------------------------------------------------------- #
+_PROTECTED: Dict[str, float] = {}     # file -> modified time when it was last restricted (Windows)
+
+
 def protect_file(path: Path) -> None:
-    """Best-effort: restrict a sensitive file to the current user."""
+    """Best-effort: restrict a sensitive file to the current user.
+    Windows: runs icacls with NO console window (0.21.1 - it used to flash one per Google TV check) and only when
+    the file is new or has changed since it was last restricted."""
     try:
         if os.name == "posix":
             os.chmod(path, 0o600)
         elif os.name == "nt":
             user = os.environ.get("USERNAME")
             if user:
+                key = os.path.abspath(str(path))
+                try:
+                    mtime = os.stat(key).st_mtime
+                except OSError:
+                    return
+                if _PROTECTED.get(key) == mtime:
+                    return
                 subprocess.run(
                     ["icacls", str(path), "/inheritance:r", "/grant:r", f"{user}:F"],
                     capture_output=True,
                     check=False,
+                    timeout=20,
+                    creationflags=0x08000000,     # CREATE_NO_WINDOW
                 )
+                _PROTECTED[key] = mtime
     except Exception as exc:  # noqa: BLE001 - best effort only
         log.warning("Could not restrict permissions on %s: %s", path.name, exc)
 

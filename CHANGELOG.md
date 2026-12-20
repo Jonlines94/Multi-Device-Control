@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.21.1 - No more pop-up command windows on Windows
+* **Fixed: rows of black command windows (about one per TV) flashing up every so often on Windows.** When the
+  controller checked a Google TV it ran Windows' `icacls` tool to keep the pairing files private, and that tool was
+  started with a visible window. It now runs hidden, and only when a file has actually changed.
+* Also hidden: the Windows Firewall check, and the Apple TV Screen Bridge's own speed-test / decoder checks
+  (helper 1.3.3).
+* Safety net: on Windows the controller and the Screen Bridge now start every program hidden, including anything
+  a library starts on its own, so no console window can appear. A test now fails the build if a new program
+  launch could show one.
+
 ## 0.21.0 - Wall size, group walls, apps on the wall remote
 * **Choose how many screens a wall shows (1 to 25).** Wall options (the ... button) > **Screens and group**. The
   grid lays itself out to keep the screens as big as possible (for example 10 screens = 4 across x 3 down,

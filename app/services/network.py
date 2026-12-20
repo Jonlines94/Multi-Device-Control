@@ -587,7 +587,8 @@ async def firewall_report() -> Dict[str, Any]:
 
     def run(args: List[str]) -> str:
         try:
-            p = subprocess.run(args, capture_output=True, text=True, timeout=20, check=False)
+            p = subprocess.run(args, capture_output=True, text=True, timeout=20, check=False,
+                               creationflags=0x08000000)      # CREATE_NO_WINDOW (Windows only code path)
             return p.stdout or ""
         except (OSError, subprocess.SubprocessError):
             return ""

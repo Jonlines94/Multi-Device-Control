@@ -99,6 +99,8 @@ def _serve(server) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from app.services.winproc import hide_child_windows
+    hide_child_windows()          # Windows: no console window from anything this app starts
     parser = argparse.ArgumentParser(description=PRODUCT)
     parser.add_argument("--demo", action="store_true", help="simulated devices in a separate temporary data folder")
     parser.add_argument("--headless-check", action="store_true", help=argparse.SUPPRESS)
