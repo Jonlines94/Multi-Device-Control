@@ -33,6 +33,8 @@ class AndroidWorld:
         self.texts: List[tuple] = []           # (ip, text) - only delivered when the session was opened with enable_ime
         self.text_counters: List[tuple] = []   # (ip, ime_counter, field_counter) the library would put in each send_text
         self.foreground: Dict[str, str] = {}   # ip -> package the TV 'reports' (IME sessions only)
+        self.power: Dict[str, bool] = {}       # ip -> is_on the TV reports (0.22.0)
+        self.volume: Dict[str, dict] = {}      # ip -> volume_info the TV reports (0.22.0)
         self.batches: List[tuple] = []         # (ip, RemoteMessage) every message put on the wire through _send_message
 
     def add(self, ip: str, name: str = "Google TV Streamer", mac: str = "AA:BB:CC:11:22:33", *,
@@ -274,6 +276,14 @@ class FakeRemote:
     @property
     def current_app(self):
         return WORLD.foreground.get(self.host)
+
+    @property
+    def is_on(self):
+        return WORLD.power.get(self.host)
+
+    @property
+    def volume_info(self):
+        return WORLD.volume.get(self.host)
 
     def send_key_command(self, key_code, direction="SHORT") -> None:
         if self.disconnected or self.dead:

@@ -81,6 +81,7 @@ DEFAULT_SETTINGS: Dict[str, str] = {
     # --- network scanning ---
     "scan_concurrency": str(config.DEFAULT_SCAN_CONCURRENCY),
     "connection_idle_seconds": "300",
+    "google_live_status": "true",       # 0.22.0: keep paired Google TV sessions open for live power / app / volume
     "scan_timeout_ms": str(config.DEFAULT_SCAN_TIMEOUT_MS),
     # --- discovery (0.5.0) ---
     "background_discovery": "true",   # lightweight: known-device refresh + local mDNS only
@@ -480,11 +481,14 @@ DEVICE_COLUMNS_V7 = {
     "replaced_by_device_id": "INTEGER", "replacement_of_device_id": "INTEGER", "replacement_date": "TEXT",
     "last_command_at": "TEXT", "last_command_success_at": "TEXT", "last_discovery_at": "TEXT",
     "verification": "TEXT NOT NULL DEFAULT 'VERIFIED'",
+    # 0.22.0 (additive): what a Google TV reports about itself over its live session
+    "power_state": "TEXT",          # ON | STANDBY | NULL (not reported)
+    "volume": "TEXT",               # JSON {"level", "max", "muted"} or NULL
 }
 LOCATION_TYPES = ("AREA", "FLOOR", "DECK", "ZONE", "ROOM", "CUSTOM")
 
 EDITABLE = {"room_name", "deck", "notes", "ip", "atv_name", "model", "tvos_version",
-            "build", "status", "last_seen", "companion_paired", "current_app", "protocols",
+            "build", "status", "last_seen", "companion_paired", "current_app", "protocols", "power_state", "volume",
             "location", "services", "last_connected", "discovery_method", "net_state",
             "discovery_sources", "provider_data",
             "location_id", "serial", "mac", "hostname", "install_date", "commission_date",
@@ -935,6 +939,8 @@ class Database:
             "paired": None if row["companion_paired"] is None else bool(row["companion_paired"]),
             "provider_data": load("provider_data", {}),
             "current_app": row["current_app"],
+            "power_state": row["power_state"] if "power_state" in row.keys() else None,
+            "volume": load("volume", None) if "volume" in row.keys() else None,
             "protocols": load("protocols", []),
             "services": load("services", None),
             "last_connected": row["last_connected"],

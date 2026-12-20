@@ -279,6 +279,7 @@ def finish_startup(app: FastAPI) -> None:
     _install_metrics(app)
     try:
         state.manager.idle_seconds = int(state.db.get_settings()["connection_idle_seconds"])
+        state.manager.google_keep_live = state.db.get_settings().get("google_live_status", "true") == "true"
     except (KeyError, ValueError):
         pass
 

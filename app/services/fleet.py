@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
@@ -340,15 +341,64 @@ async def refresh_status(manager: AppleTVManager, db: Database,
     return db.list_devices()
 
 
+_live_retry: Dict[int, float] = {}       # device id -> monotonic time before which no new live session is tried
+_live_tasks: Dict[int, "asyncio.Task[None]"] = {}
+LIVE_RETRY_S = 60.0
+
+
+def _google_live_fields(manager: AppleTVManager, row: Dict[str, Any]) -> Dict[str, Any]:
+    """Power, foreground app and volume as the Google TV last reported them on its live session."""
+    dev = manager.android.device_by_id(row["id"])
+    live = dev.live_state() if dev is not None else {}
+    if not live:
+        return {}
+    out: Dict[str, Any] = {}
+    if live.get("power"):
+        out["power_state"] = live["power"]
+    if "app_id" in live:
+        out["current_app"] = android_provider.app_name(live["app_id"], manager.android_package_names())
+    if live.get("volume"):
+        out["volume"] = json.dumps(live["volume"])
+    return out
+
+
+def _open_live_session(manager: AppleTVManager, row: Dict[str, Any]) -> None:
+    """A reachable, paired Google TV with no session: open one in the background so its power, app and volume
+    stay current. A failure waits LIVE_RETRY_S before the next try (a refused TV is not hammered)."""
+    if not getattr(manager, "google_keep_live", True) or not row.get("companion_paired"):
+        return
+    did, now = row["id"], time.monotonic()
+    if _live_retry.get(did, 0) > now or (did in _live_tasks and not _live_tasks[did].done()):
+        return
+    try:
+        dev = device_for_row(manager, row)
+    except Exception:  # noqa: BLE001
+        return
+
+    async def go() -> None:
+        try:
+            await dev.ensure_connected()
+            _live_retry.pop(did, None)
+        except Exception as exc:  # noqa: BLE001 - live status is best effort; control still connects on demand
+            _live_retry[did] = time.monotonic() + LIVE_RETRY_S
+            log.debug("live session for %s not opened: %s", row.get("room_name"), exc)
+
+    _live_tasks[did] = asyncio.get_running_loop().create_task(go())
+
+
 async def refresh_android(manager: AppleTVManager, db: Database, rows: List[Dict[str, Any]]) -> None:
     """Online/offline for Android TV / Google TV devices: a live session proves it; otherwise a TCP
     check of the control (6466) and pairing (6467) ports. Offline only after two misses in a row."""
     sem = asyncio.Semaphore(TCP_CHECK_CONCURRENCY)
+    try:   # names for the packages the TVs report (Applications page mapping)
+        manager._package_names = {f["android_id"]: f["name"] for f in db.list_favourites() if f.get("android_id") and f.get("name")}
+    except Exception:  # noqa: BLE001
+        pass
 
     async def one(row: Dict[str, Any]) -> None:
         if manager.is_live(row["id"]):
             _misses[row["id"]] = 0
-            db.update_device(row["id"], status="online", last_seen=now_iso())
+            db.update_device(row["id"], status="online", last_seen=now_iso(), **_google_live_fields(manager, row))
             return
         async with sem:
             port = await manager.reachable(row["ip"], [android_provider.API_PORT, android_provider.PAIR_PORT])
@@ -358,6 +408,7 @@ async def refresh_android(manager: AppleTVManager, db: Database, rows: List[Dict
                 console.add(f"Reachable on TCP {port}", "ok", row["room_name"])
             db.update_device(row["id"], status="online", last_seen=now_iso(),
                              net_state=state_for(True, row.get("companion_paired"), row.get("net_state")))
+            _open_live_session(manager, row)
         else:
             _misses[row["id"]] = _misses.get(row["id"], 0) + 1
             if row["status"] != "online" or _misses[row["id"]] >= 2:

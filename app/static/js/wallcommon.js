@@ -19,5 +19,6 @@ export const statusDot = (st) => h('span', { class: 'wst', title: st }, h('span'
 // The current application is shown only where the platform can report it; otherwise nothing at all.
 export function appText(d) {
   if (!hasCap(d, 'CURRENT_APP')) return '';
+  if (d.power_state === 'STANDBY') return 'STANDBY';            // 0.22.0: a Google TV reports when it is asleep
   return d.current_app ? d.current_app : 'APP UNKNOWN';
 }

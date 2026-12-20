@@ -1590,3 +1590,12 @@ body.wall-mode .wtile.empty { border-color: #14171b; }
 .wr-other { display: flex; gap: 4px; }
 .wr-other input { flex: 1; min-width: 0; font-size: 11px; height: 28px; }
 .wr-result { font-size: 12px; color: var(--dim); min-height: 16px; }
+
+/* 0.22.0 Google TV keys */
+.remote .rvol { margin-top: 6px; }
+.remote .rmore { margin-top: 8px; font-size: 12px; }
+.remote .rmore summary { cursor: pointer; color: var(--dim); user-select: none; }
+.remote .rmore-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; margin-top: 6px; }
+.remote .rmore-k { justify-content: center; padding: 4px 2px; font-size: 11px; white-space: nowrap; }
+.remote .rmore-k.unsupported { opacity: .35; }
+.rvol-note { margin-left: 6px; }

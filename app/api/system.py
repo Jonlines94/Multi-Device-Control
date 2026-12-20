@@ -84,6 +84,7 @@ def _settings_payload(request: Request) -> dict:
         "refresh_interval": int(s["refresh_interval"]),
         "scan_concurrency": int(s["scan_concurrency"]),
         "connection_idle_seconds": int(s["connection_idle_seconds"]),
+        "google_live_status": s.get("google_live_status", "true") == "true",
         "scan_timeout_ms": int(s["scan_timeout_ms"]),
         "background_discovery": s["background_discovery"] == "true",
     }
@@ -136,6 +137,9 @@ async def put_settings(body: SettingsRequest, request: Request):
     if body.connection_idle_seconds is not None:
         db.set_setting("connection_idle_seconds", str(body.connection_idle_seconds))
         manager_of(request).idle_seconds = body.connection_idle_seconds   # takes effect immediately
+    if body.google_live_status is not None:
+        db.set_setting("google_live_status", "true" if body.google_live_status else "false")
+        manager_of(request).google_keep_live = body.google_live_status   # idle sessions close again when off
     db.fleet.audit("configuration_changed", detail={k: v for k, v in body.model_dump().items() if v is not None})
     return _settings_payload(request)
 

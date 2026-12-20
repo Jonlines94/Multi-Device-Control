@@ -101,7 +101,39 @@ CERT_ID_PREFIX = "CERT:"
 ANDROID_KEYCODES = {
     "UP": "DPAD_UP", "DOWN": "DPAD_DOWN", "LEFT": "DPAD_LEFT", "RIGHT": "DPAD_RIGHT",
     "SELECT": "DPAD_CENTER", "BACK": "BACK", "HOME": "HOME",
+    # 0.22.0: the rest of a Google TV remote (androidtvremote2 RemoteKeyCode names)
+    "PLAY_PAUSE": "MEDIA_PLAY_PAUSE", "PLAY": "MEDIA_PLAY", "PAUSE": "MEDIA_PAUSE", "STOP": "MEDIA_STOP",
+    "REWIND": "MEDIA_REWIND", "FAST_FORWARD": "MEDIA_FAST_FORWARD", "NEXT": "MEDIA_NEXT", "PREVIOUS": "MEDIA_PREVIOUS",
+    "VOLUME_UP": "VOLUME_UP", "VOLUME_DOWN": "VOLUME_DOWN", "MUTE": "VOLUME_MUTE", "POWER": "POWER",
+    "CHANNEL_UP": "CHANNEL_UP", "CHANNEL_DOWN": "CHANNEL_DOWN", "SETTINGS": "SETTINGS", "TV_INFO": "INFO",
+    "GUIDE": "GUIDE", "CAPTIONS": "CAPTIONS", "INPUT": "TV_INPUT", "MENU": "MENU",
 }
+HOLD_SECONDS = 1.0          # a "hold" press: START_LONG, this long, END_LONG
+
+# Package -> name for the apps a yacht fleet usually runs (the Applications page mapping wins over this list).
+KNOWN_PACKAGES = {
+    "com.google.android.apps.tv.launcherx": "Home", "com.google.android.tvlauncher": "Home",
+    "com.google.android.leanbacklauncher": "Home", "com.android.tv.settings": "Settings",
+    "com.netflix.ninja": "Netflix", "com.google.android.youtube.tv": "YouTube",
+    "com.google.android.youtube.tvmusic": "YouTube Music", "com.google.android.youtube.tvkids": "YouTube Kids",
+    "com.amazon.amazonvideo.livingroom": "Prime Video", "com.disney.disneyplus": "Disney+",
+    "com.plexapp.android": "Plex", "com.spotify.tv.android": "Spotify", "com.hulu.livingroomplus": "Hulu",
+    "com.apple.atve.androidtv.appletv": "Apple TV", "com.wbd.stream": "Max", "com.hbo.hbonow": "Max",
+    "uk.co.bbc.iplayer": "BBC iPlayer", "air.ITVMobilePlayer": "ITVX", "com.channel4.ondemand": "Channel 4",
+    "com.peacocktv.peacockandroid": "Peacock", "com.cbs.ott": "Paramount+", "com.google.android.videos": "Google TV",
+    "com.nvidia.tegrazone3": "GeForce NOW", "org.videolan.vlc": "VLC", "com.kodi.android": "Kodi",
+    "org.xbmc.kodi": "Kodi", "tv.twitch.android.app": "Twitch", "com.dazn": "DAZN", "com.bskyb.skygo": "Sky Go",
+}
+
+
+def app_name(package: Optional[str], mapping: Optional[Dict[str, str]] = None) -> Optional[str]:
+    """A readable name for a Google TV package: the Applications page mapping first, then the list above,
+    then the package itself (never invented)."""
+    if not package:
+        return None
+    if mapping and package in mapping:
+        return mapping[package]
+    return KNOWN_PACKAGES.get(package, package)
 
 
 class PairingError(Exception):
@@ -733,9 +765,18 @@ class AndroidTVDevice(BaseStreamingDevice):
         code = ANDROID_KEYCODES.get(canon or "")
         if code is None:
             raise UnsupportedOperation(f"key {key}", "not enabled for Google TV in this build")
-        if (action or "single_tap").lower() != "single_tap":
-            raise UnsupportedOperation(f"{action} press", "only a single press is enabled for Google TV")
-        await self._call(f"remote.{(canon or key).lower()}", lambda r: r.send_key_command(code, "SHORT"))
+        act = (action or "single_tap").lower()
+        name = f"remote.{(canon or key).lower()}"
+        if act == "single_tap":
+            await self._call(name, lambda r: r.send_key_command(code, "SHORT"))
+        elif act == "double_tap":
+            await self._call(name, lambda r: (r.send_key_command(code, "SHORT"), r.send_key_command(code, "SHORT")))
+        elif act == "hold":     # a long press: the TV sees the key held down for HOLD_SECONDS
+            await self._call(name, lambda r: r.send_key_command(code, "START_LONG"))
+            await asyncio.sleep(HOLD_SECONDS)
+            await self._call(name + ".release", lambda r: r.send_key_command(code, "END_LONG"), retry=False)
+        else:
+            raise InvalidRequestError(f"unknown press type '{action}'")
 
     async def wait_ime_ready(self, timeout: Optional[float] = None) -> "tuple[bool, str]":
         """WAIT FOR IME SESSION: bounded wait for the TV's IME state in the CURRENT session. Never waits when the state is already there."""
@@ -854,11 +895,35 @@ class AndroidTVDevice(BaseStreamingDevice):
     async def get_current_app(self) -> Optional[Dict[str, Optional[str]]]:
         self.require(Capability.CURRENT_APP, "current app")
         pkg = await self._call("current_app", lambda r: r.current_app)
-        return {"app_id": pkg, "name": None} if pkg else None
+        return {"app_id": pkg, "name": app_name(pkg, self.owner.package_names())} if pkg else None
 
     async def get_device_info(self) -> Dict[str, Any]:
         await self._call("info", lambda r: None)
         return self._device_dict()
+
+    def live_state(self) -> Dict[str, Any]:
+        """What the TV last told this session about itself (no traffic): power, foreground app, volume.
+        Empty when there is no live session."""
+        r = self.remote
+        if r is None or not self._available.is_set():
+            return {}
+        out: Dict[str, Any] = {}
+        try:
+            on = r.is_on
+            out["power"] = None if on is None else ("ON" if on else "STANDBY")
+            out["app_id"] = r.current_app or None
+            v = r.volume_info or None
+            if v:
+                out["volume"] = {"level": v.get("level"), "max": v.get("max"), "muted": bool(v.get("muted"))}
+        except Exception:  # noqa: BLE001 - a half-built session reports nothing
+            return {}
+        return out
+
+    async def power(self, on: bool) -> None:
+        """WAKEUP / SLEEP are explicit (not the POWER toggle), so pressing 'on' twice never turns a TV off."""
+        self.require(Capability.POWER_CONTROL, "power control")
+        await self._call("power_on" if on else "power_off",
+                         lambda r: r.send_key_command("WAKEUP" if on else "SLEEP", "SHORT"), retry=False)
 
     def _device_dict(self) -> Dict[str, Any]:
         info = self.info or {}
@@ -874,7 +939,7 @@ class AndroidTVDevice(BaseStreamingDevice):
             return {"timing": self.link.last_timing} if params.get("_timing") else None
         if command in ("capabilities", "info"):
             snap = await self.snapshot()
-            return {"snapshot": snap, "power_supported": False}
+            return {"snapshot": snap, "power_supported": True, "live": self.live_state()}
         if command == "launch_app":
             app = str(params.get("bundle_id") or "").strip()
             if not app or len(app) > 200 or any(c in app for c in " \t\r\n"):
@@ -907,8 +972,10 @@ class AndroidTVDevice(BaseStreamingDevice):
         if command == "focus_state":
             self.require(Capability.TEXT_INPUT, "text input")
             return {"focus": "UNKNOWN"}          # the protocol does not tell us whether a field has focus
-        if command.startswith("power_"):
-            self.require(Capability.POWER_CONTROL, "power control")
+        if command in ("power_on", "power_off"):
+            await self.power(command == "power_on")
+            res.protocol = PROTOCOL_NAME
+            return None
         if command == "current_app":
             return {"app": await self.get_current_app()}
         raise InvalidRequestError(f"unknown command '{command}'")
@@ -919,8 +986,9 @@ class AndroidTVDevice(BaseStreamingDevice):
         keys = set(keys_for(ANDROID_TV))
         caps = self.capabilities()
         groups = [{"name": "Remote Control", "state": "SUPPORTED",
-                   "details": {k.title(): ("Available" if k in keys else "Unsupported") for k in
-                               ("UP", "DOWN", "LEFT", "RIGHT", "SELECT", "BACK", "HOME")}}]
+                   "details": {k.replace("_", " ").title(): ("Available" if k in keys else "Unsupported") for k in
+                               ("UP", "DOWN", "LEFT", "RIGHT", "SELECT", "BACK", "HOME", "PLAY_PAUSE", "VOLUME_UP",
+                                "VOLUME_DOWN", "MUTE", "POWER", "REWIND", "FAST_FORWARD", "CHANNEL_UP", "CHANNEL_DOWN")}}]
         for label, c in (("App Launch", Capability.APP_LAUNCH), ("Text Input", Capability.TEXT_INPUT),
                          ("Power", Capability.POWER_CONTROL), ("Current App", Capability.CURRENT_APP)):
             on = caps[c.value]["supported"]
@@ -931,7 +999,8 @@ class AndroidTVDevice(BaseStreamingDevice):
             "protocols": [{"protocol": PROTOCOL_NAME, "port": API_PORT, "pairing": "PIN", "has_credentials": True,
                            "identifier": self.identifier, "requires_password": False}],
             "companion": "SUPPORTED", "interface_map": {}, "feature_states": {}, "feature_protocol": {},
-            "groups": groups, "power_supported": False, "capabilities": caps, "provider": ANDROID_TV,
+            "groups": groups, "power_supported": True, "capabilities": caps, "provider": ANDROID_TV,
+            "live": self.live_state(),
         }
 
     async def connection_test(self) -> Dict[str, Any]:
@@ -1092,6 +1161,20 @@ class AndroidTVProvider:
             self.store.forget(dev.identifier, ref=dev.credential_ref)
         return True
 
+    def package_names(self) -> Dict[str, str]:
+        """Google TV package -> the name given to it under Applications (favourites)."""
+        fn = getattr(self.manager, "android_package_names", None)
+        try:
+            return dict(fn() or {}) if callable(fn) else {}
+        except Exception:  # noqa: BLE001
+            return {}
+
+    @property
+    def keep_live(self) -> bool:
+        """0.22.0: keep one Remote v2 session open per paired Google TV so power, app and volume stay current
+        (the TV pings the session every 5 s; nothing is polled)."""
+        return bool(getattr(self.manager, "google_keep_live", True))
+
     def record(self, dev: AndroidTVDevice) -> None:
         if self.recorder is not None:
             try:
@@ -1102,6 +1185,8 @@ class AndroidTVProvider:
     async def housekeeping(self) -> None:
         now = time.monotonic()
         for dev in [d for d in set(self.devices.values()) if d.remote is not None]:
+            if self.keep_live:
+                continue
             if self.idle_seconds > 0 and now - dev.last_used > self.idle_seconds and not dev._lock.locked():
                 console.add(f"Closed idle connection (unused {int(now - dev.last_used)} s)", "info", dev.label)
                 await dev.close()

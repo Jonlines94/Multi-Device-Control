@@ -12,8 +12,14 @@ import { connBadge, timingLine } from './conn.js';
 //   buttons are never disabled: hammering RIGHT works like a physical remote.
 // SEVERAL selected       -> POST /api/command: the same key to all of them at once, with a
 //   SUCCESS/FAILED line per Apple TV.
-const FAST = new Set(['up', 'down', 'left', 'right', 'select', 'back', 'menu', 'home', 'play_pause']);
-const HAS_ACTION = new Set(['up', 'down', 'left', 'right', 'select', 'back', 'menu', 'home']);
+// 0.22.0: the Google TV media, volume and channel keys use the same fast path (a press is just "send the key").
+const FAST = new Set(['up', 'down', 'left', 'right', 'select', 'back', 'menu', 'home', 'play_pause',
+  'volume_up', 'volume_down', 'mute', 'rewind', 'fast_forward', 'next', 'previous', 'stop', 'channel_up', 'channel_down',
+  'settings', 'guide', 'tv_info', 'captions', 'input', 'power']);
+const HAS_ACTION = new Set(['up', 'down', 'left', 'right', 'select', 'back', 'menu', 'home', 'volume_up', 'volume_down',
+  'channel_up', 'channel_down', 'rewind', 'fast_forward']);
+const NAMES = { tv_info: 'Info', play_pause: 'Play / pause', fast_forward: 'Fast forward', volume_up: 'Volume up',
+  volume_down: 'Volume down', channel_up: 'Channel up', channel_down: 'Channel down', mute: 'Mute' };
 const MAX_QUEUE = 12;          // presses waiting behind a slow/offline Apple TV
 const WARM_LIMIT = 6;          // pre-connect at most this many Apple TVs when the remote opens
 
@@ -32,7 +38,7 @@ export function createRemote({ getTargets, autoCheckPower = false, showHeader = 
   const inflight = new Map(); // device id -> presses queued or running
   const chains = new Map();   // device id -> promise chain (keeps presses in order)
   let lastToast = 0;
-  const lbl = (c) => { const t = c.replace('_', ' / '); return t[0].toUpperCase() + t.slice(1); };
+  const lbl = (c) => { if (NAMES[c]) return NAMES[c]; const t = c.replace(/_/g, ' '); return t[0].toUpperCase() + t.slice(1); };
   const dev = () => !!(state.status && state.status.dev_mode);
 
   // ---------------------------------------------------------------- indicator ----
@@ -196,10 +202,17 @@ export function createRemote({ getTargets, autoCheckPower = false, showHeader = 
       b.setAttribute('aria-disabled', String(!ok));
       b.title = ok ? '' : 'Not supported on the selected device';
     }
+    // a row of keys none of the chosen devices has is hidden rather than shown greyed out
+    for (const row of [volRow, moreBox]) row.classList.toggle('hidden', !!ds.length && ![...row.querySelectorAll('[data-cmd]')].some((b) => b.getAttribute('aria-disabled') !== 'true'));
     const powerOk = !ds.length || ds.every((d) => hasCap(d, 'POWER_CONTROL'));
     powerBox.classList.toggle('hidden', !powerOk);
-    capsNote.textContent = ds.some((d) => d.provider === 'ANDROID_TV') ? 'Google TV: navigation keys only in this build (up, down, left, right, select, back, home).' : '';
-    typeSel.disabled = ds.some((d) => d.provider === 'ANDROID_TV');
+    // Google TV power is a plain key (wake / sleep): nothing to check first
+    if (ds.length && ds.every((d) => d.provider === 'ANDROID_TV') && powerSupported === null) { powerSupported = true; applyPower(); }
+    const gtv = ds.filter((d) => d.provider === 'ANDROID_TV');
+    const standby = gtv.filter((d) => d.power_state === 'STANDBY').length;
+    capsNote.textContent = standby ? `${standby} Google TV${standby === 1 ? ' is' : 's are'} in standby - Power on wakes ${standby === 1 ? 'it' : 'them'}.` : '';
+    const vol = gtv.length === 1 && gtv[0].volume ? gtv[0].volume : null;
+    volNote.textContent = vol ? (vol.muted ? 'Muted' : `Volume ${vol.level}${vol.max ? ` / ${vol.max}` : ''}`) : '';
   }
 
   function applyPower() {
@@ -226,6 +239,18 @@ export function createRemote({ getTargets, autoCheckPower = false, showHeader = 
   }
 
   const capsNote = h('div', { class: 'remote-meta faint' });
+  // 0.22.0: volume and the rest of a Google TV remote (each key only enables where the chosen devices have it)
+  const volNote = h('span', { class: 'rvol-note faint' });
+  const volRow = h('div', { class: 'rkeys rvol' },
+    key('Vol −', 'volume_down', 'rkey', { 'aria-label': 'Volume down' }),
+    key('Mute', 'mute', 'rkey', { 'aria-label': 'Mute' }),
+    key('Vol +', 'volume_up', 'rkey', { 'aria-label': 'Volume up' }));
+  const small = (label, cmd, aria) => key(label, cmd, 'btn small rmore-k', { 'aria-label': aria || label });
+  const moreBox = h('details', { class: 'rmore' }, h('summary', null, 'More keys ', volNote),
+    h('div', { class: 'rmore-grid' },
+      small('⏮', 'previous', 'Previous'), small('⏪', 'rewind', 'Rewind'), small('⏹', 'stop', 'Stop'), small('⏩', 'fast_forward', 'Fast forward'), small('⏭', 'next', 'Next'),
+      small('CH +', 'channel_up', 'Channel up'), small('CH −', 'channel_down', 'Channel down'), small('Guide', 'guide'), small('Info', 'tv_info'), small('Subtitles', 'captions', 'Subtitles / captions'),
+      small('Settings', 'settings'), small('Input', 'input', 'TV input'), small('Menu', 'menu'), small('Power', 'power', 'Power (toggle)')));
   const typeSel = h('select', { 'aria-label': 'Press type', onchange: (e) => { pressType = e.target.value; } },
     h('option', { value: 'single_tap', text: 'Single tap' }), h('option', { value: 'double_tap', text: 'Double tap' }), h('option', { value: 'hold', text: 'Hold' }));
   const powerBox = h('div', { class: 'power-box' }, h('div', { class: 'remote-row' }, powerOn, powerOff), powerNote, checkBtn);
@@ -233,7 +258,8 @@ export function createRemote({ getTargets, autoCheckPower = false, showHeader = 
   // 0.10.0: keys reach a device ONLY while the remote itself has keyboard focus (and "Keyboard" is on).
   // Typing in a search box, a form or the command palette can never press a button on a TV.
   // Escape is never mapped: it closes drawers and dialogs.
-  const KEYMAP = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Enter: 'select', Backspace: 'back', h: 'home', ' ': 'play_pause' };
+  const KEYMAP = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Enter: 'select', Backspace: 'back', h: 'home', ' ': 'play_pause',
+    '+': 'volume_up', '=': 'volume_up', '-': 'volume_down', m: 'mute' };
   const onKey = (e) => {
     if (!shortcuts || !el.isConnected) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -272,6 +298,8 @@ export function createRemote({ getTargets, autoCheckPower = false, showHeader = 
       key([icon('back', 15), 'Back'], 'back', 'rkey'),
       key([icon('home', 15), 'Home'], 'home', 'rkey'),
       key([icon('playpause', 15), 'Play'], 'play_pause', 'rkey', { title: 'Play / pause' })),
+    volRow,
+    moreBox,
     capsNote,
     powerBox,
     h('div', { class: 'remote-opts' },

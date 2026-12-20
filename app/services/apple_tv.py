@@ -1275,6 +1275,8 @@ class AppleTVManager:
         self.hints: Dict[str, dict] = {}   # ip -> service cache learnt this run (e.g. at pairing)
         self.key_timeout = KEY_TIMEOUT          # remote key round trip limit (seconds)
         self.idle_seconds = IDLE_CLOSE_SECONDS  # close sessions unused this long (Settings)
+        self.google_keep_live = True            # 0.22.0: keep paired Google TV sessions open for live status
+        self._package_names: Dict[str, str] = {}
         self.max_connections = MAX_CONNECTIONS  # open sessions at once; LRU idle ones are closed
         self.devices: Dict[str, AppleTVDevice] = {}
         self._by_id: Dict[int, AppleTVDevice] = {}
@@ -1336,6 +1338,10 @@ class AppleTVManager:
         """The in-memory device for a fleet id (None until it has been resolved once).
         Lets the remote-key hot path skip the database entirely."""
         return self._by_id.get(device_id) or self.android.device_by_id(device_id)
+
+    def android_package_names(self) -> Dict[str, str]:
+        """Google TV package -> application name from the Applications page (refreshed with the fleet status)."""
+        return self._package_names
 
     def is_live(self, device_id: int) -> bool:
         """True while a healthy session to this fleet device is open (any platform)."""

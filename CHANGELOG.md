@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.22.0 - Google TV: the full remote, power, live status
+* **The whole Google TV remote.** Besides the arrows, OK, Back and Home, Google TVs now take Play / pause, Volume
+  up / down, Mute, and under **More keys**: previous, rewind, stop, fast forward, next, channel up / down, Guide,
+  Info, Subtitles, Settings, Input, Menu and Power. **Double tap** and **Hold** (a real long press) work on Google
+  TV too. Keyboard: + and - for volume, M for mute. Rows of keys the chosen devices do not have are hidden.
+* **Power on / off for Google TV.** These use the TV's own wake and sleep keys rather than a toggle, so pressing
+  Power on twice never turns a TV off. No "Check power support" step is needed.
+* **Live status.** The controller keeps one connection open to each paired Google TV, and the TV itself reports
+  what is happening, so nothing is polled:
+  * the wall and device list show the **app on screen** by name (Netflix, YouTube, Home...), using your names from
+    Applications first;
+  * **STANDBY** when the TV is asleep;
+  * the **volume** level (shown on the remote when one Google TV is chosen).
+  The first button press is also instant because the connection is already open. You can turn this off in
+  Settings > Google TV live status.
+* Screen pictures from Google TVs are still not available: getting them needs ADB / developer mode or Cast, which
+  this controller deliberately does not use. An HDMI encoder (RTSP / HLS / SRT) can still be added as a screen
+  source for any TV.
+
 ## 0.21.1 - No more pop-up command windows on Windows
 * **Fixed: rows of black command windows (about one per TV) flashing up every so often on Windows.** When the
   controller checked a Google TV it ran Windows' `icacls` tool to keep the pairing files private, and that tool was

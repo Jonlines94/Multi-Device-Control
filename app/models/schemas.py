@@ -135,6 +135,7 @@ class SettingsRequest(BaseModel):
     scan_timeout_ms: Optional[int] = Field(default=None, ge=200, le=5000)
     connection_idle_seconds: Optional[int] = Field(default=None, ge=30, le=3600)
     background_discovery: Optional[bool] = None
+    google_live_status: Optional[bool] = None
 
 
 class DeviceIdsRequest(BaseModel):

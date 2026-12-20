@@ -218,17 +218,17 @@ def test_pairing_removed_on_the_tv_means_pair_again(env):
 def test_unsupported_features_are_refused_cleanly(env):
     d = add_tv(env)
     # 0.10.6: text_append and current_app are always on (Remote v2 IME is requested automatically); text_set cannot replace text.
-    for cmd, params in (("text_set", {"text": "x"}),
-                        ("app_list", {}), ("power_on", {}), ("volume_up", {}), ("mute", {})):
+    # 0.22.0: power, volume and mute are supported now (test_googletv0220.py)
+    for cmd, params in (("text_set", {"text": "x"}), ("app_list", {}), ("top_menu", {}), ("home_hold", {})):
         r = env.client.post("/api/command", json={"device_ids": [d["id"]], "command": cmd, "params": params}).json()
         res = r["results"][0]
         assert res["ok"] is False and res["code"] == "UNSUPPORTED", (cmd, res)
     assert env.aw.sent == []
 
 
-def test_menu_apple_only_key_unsupported(env):
+def test_apple_only_key_unsupported(env):
     d = add_tv(env)
-    r = press(env, d["id"], "menu").json()
+    r = press(env, d["id"], "top_menu").json()           # 0.22.0: MENU is a real Google TV key now
     assert r["ok"] is False and r["code"] == "UNSUPPORTED"
 
 
@@ -250,8 +250,9 @@ def test_device_rows_carry_platform_and_capabilities(env):
     assert caps["REMOTE_CONTROL"]["supported"] is True
     assert caps["APP_LAUNCH"]["supported"] is True                 # 0.9.0: launch implemented (hardware test pending)
     assert caps["TEXT_INPUT"]["supported"] and caps["TEXT_INPUT"]["note"] == "Android TV Remote v2 IME" and caps["CURRENT_APP"]["supported"]
-    assert caps["POWER_CONTROL"]["supported"] is False
-    assert d["keys"] == ["UP", "DOWN", "LEFT", "RIGHT", "SELECT", "BACK", "HOME"]
+    assert caps["POWER_CONTROL"]["supported"] is True and caps["VOLUME"]["supported"] is True     # 0.22.0
+    assert d["keys"][:7] == ["UP", "DOWN", "LEFT", "RIGHT", "SELECT", "BACK", "HOME"]
+    assert {"PLAY_PAUSE", "VOLUME_UP", "VOLUME_DOWN", "MUTE", "POWER", "REWIND", "FAST_FORWARD"} <= set(d["keys"])
     env.world.add("10.48.1.1", "ATV 1", "ID1")
     a = add_to_fleet(env, "10.48.1.1")
     assert a["capabilities"]["APP_LAUNCH"]["supported"] and "PLAY_PAUSE" in a["keys"]
@@ -314,6 +315,7 @@ def test_idle_session_closed_then_next_press_reconnects(env):
 
     async def run():
         m = AppleTVManager(strict_pairing=True, scan_timeout=1, connect_timeout=3, op_timeout=3)
+        m.google_keep_live = False              # 0.22.0: live status keeps sessions open; this is the off case
         s = await m.android.start_pairing(IP)
         await m.android.finish_pairing(s["session_id"], "A1B2C3")
         dev = m.android.device(IP, MAC, "Cabin", 1)
@@ -350,6 +352,7 @@ def test_idle_session_closed_then_next_press_reconnects(env):
 
 
 def test_fleet_refresh_marks_android_offline_after_two_misses_and_leaves_apple_alone(env):
+    env.manager.google_keep_live = False        # no live session: the TCP check decides (the live case is tested in 0220)
     env.world.add("10.48.1.1", "ATV 1", "ID1")
     a = add_to_fleet(env, "10.48.1.1")
     g = add_tv(env)

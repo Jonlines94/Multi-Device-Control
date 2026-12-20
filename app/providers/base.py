@@ -45,6 +45,10 @@ KEY_ALIASES: Dict[str, str] = {
     **{k.lower(): k for k in GENERIC_KEYS},
     "ok": "SELECT", "menu": "MENU", "playpause": "PLAY_PAUSE",
     "stop": "STOP", "top_menu": "TOP_MENU", "home_hold": "HOME_HOLD",
+    # 0.22.0 Google TV extension keys (other platforms refuse them cleanly)
+    **{k.lower(): k for k in ("REWIND", "FAST_FORWARD", "NEXT", "PREVIOUS", "CHANNEL_UP", "CHANNEL_DOWN",
+                              "SETTINGS", "TV_INFO", "GUIDE", "CAPTIONS", "INPUT")},
+    "volume_mute": "MUTE", "vol_up": "VOLUME_UP", "vol_down": "VOLUME_DOWN", "ff": "FAST_FORWARD", "rew": "REWIND",
 }
 
 
@@ -91,16 +95,16 @@ _CAPS: Dict[str, Dict[str, Dict[str, Any]]] = {
         Capability.DEVICE_CODE_READ.value: cap(False, "the controller cannot read a code from the TV screen"),
     },
     ANDROID_TV: {
-        Capability.REMOTE_CONTROL.value: cap(True, "UP DOWN LEFT RIGHT SELECT BACK HOME"),
+        Capability.REMOTE_CONTROL.value: cap(True, "navigation, media, volume, channel and power keys; single, double or held press"),
         Capability.APP_LIST.value: cap(False, "Android TV Remote v2 cannot list apps"),
         # 0.9.0: launch uses androidtvremote2's send_launch_app_command (implemented, not yet hardware tested).
         Capability.APP_LAUNCH.value: cap(True, "androidtvremote2 launch command - not yet verified on real hardware"),
         Capability.TEXT_INPUT.value: cap(True, "Android TV Remote v2 IME"),
-        Capability.POWER_CONTROL.value: cap(False, "planned - not enabled in this build"),
-        Capability.CURRENT_APP.value: cap(True, "reported by the TV over the Remote v2 IME channel"),
+        Capability.POWER_CONTROL.value: cap(True, "wake / sleep keys; the TV reports whether it is on"),
+        Capability.CURRENT_APP.value: cap(True, "reported live by the TV over Remote v2"),
         Capability.PAIRING.value: cap(True),
         Capability.RECONNECT.value: cap(True),
-        Capability.VOLUME.value: cap(False, "not implemented in this build"),
+        Capability.VOLUME.value: cap(True, "volume up / down / mute keys; the TV reports its level"),
         Capability.DEVICE_CODE_READ.value: cap(False, "the controller cannot read a code from the TV screen"),
     },
 }
@@ -109,7 +113,10 @@ _CAPS: Dict[str, Dict[str, Dict[str, Any]]] = {
 _KEYS: Dict[str, frozenset] = {
     APPLE_TV: frozenset({"UP", "DOWN", "LEFT", "RIGHT", "SELECT", "BACK", "HOME", "PLAY", "PAUSE",
                          "PLAY_PAUSE", "MENU", "STOP", "TOP_MENU", "HOME_HOLD"}),
-    ANDROID_TV: frozenset({"UP", "DOWN", "LEFT", "RIGHT", "SELECT", "BACK", "HOME"}),
+    ANDROID_TV: frozenset({"UP", "DOWN", "LEFT", "RIGHT", "SELECT", "BACK", "HOME", "PLAY", "PAUSE", "PLAY_PAUSE",
+                           "STOP", "MENU", "VOLUME_UP", "VOLUME_DOWN", "MUTE", "POWER", "REWIND", "FAST_FORWARD",
+                           "NEXT", "PREVIOUS", "CHANNEL_UP", "CHANNEL_DOWN", "SETTINGS", "TV_INFO", "GUIDE",
+                           "CAPTIONS", "INPUT"}),
 }
 
 
