@@ -1,0 +1,34 @@
+# Diagnostic (run by hand): the Screen Bridge's decoders on real Macs, from source, with Python tracebacks on crashes.
+name: Bridge decoder diagnose
+on:
+  workflow_dispatch:
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install -r tools/atv_screen_bridge/requirements.txt
+      - name: each decoder on its own (a crash in one must not hide the others)
+        shell: bash {0}
+        working-directory: tools/atv_screen_bridge
+        run: |
+          for k in pmd3 vt-full vt av-sw; do
+            echo "===== $k"
+            python -X faulthandler -c "
+          import json, sys, fastdecode as fd
+          clip = open('bench/sample_4k.hevc','rb').read()
+          k = sys.argv[1]
+          if k == 'vt-full':
+              print(json.dumps(fd.bench(clip, 0, 30, ['vt'])))
+          else:
+              print(json.dumps(fd.bench(clip, 640, 6, [k])))
+          " $k
+            echo "exit code $?"
+          done
