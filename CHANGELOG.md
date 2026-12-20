@@ -15,7 +15,14 @@
   computer has, shows the time per frame, says whether the graphics hardware is used, and suggests how many tiles
   can be live at once (an estimate - each tile shows its real frame rate on the wall).
 * Live tiles and the expanded view now show **GPU** or **CPU** next to the frame rate.
-* If the new decoder cannot start, the bridge uses pymobiledevice3's own decoder as before.
+* **Safe on every Mac**: before the first live picture the bridge tries each VideoToolbox mode (decode + GPU
+  scaling, decode only) in a separate test process, picks the fastest that works and remembers it. A mode that
+  fails cannot take the live picture down; if none works the view uses the browser viewer. (On GitHub's virtual
+  Apple Silicon Macs - which lack the GPU scaler - this is what keeps it safe; pymobiledevice3's own Mac decoder
+  crashed there and managed 3-12 frames a second on the Intel ones.)
+* If the new decoder cannot start on Windows, the bridge uses pymobiledevice3's own decoder as before.
+* Measured on GitHub's build machines with the 4K test clip (no real graphics cards there): Windows 168 frames/s
+  (old decoder 33), Intel Mac 33-59 (old 3-12).
 
 ## 0.19.0 - Live Screen Wall
 * **Screen Wall tiles can now be live**, not just stills: each Apple TV on *Apple TV live* streams a small live

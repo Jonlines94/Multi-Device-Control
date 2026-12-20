@@ -248,17 +248,23 @@ def vt_plan() -> str:
     except (OSError, ValueError):
         pass
     import subprocess
-    plan = "none"
+    plan, costs = "none", {}
     for mode, kind in (("scaled", "vt"), ("full", "vt-full")):
         try:
             p = subprocess.run([*_self_cmd(), "probe-decoder", kind], capture_output=True, text=True, timeout=90,
                                check=False)
             logging.info("decoder probe %s: exit %s %s", kind, p.returncode, (p.stdout or "")[-300:])
             if p.returncode == 0 and "probe ok" in (p.stdout or ""):
-                plan = mode
-                break
+                r = json.loads(next(x for x in p.stdout.splitlines() if x.startswith("{")))
+                # work per second for a moving picture: every frame decoded (up to 60/s), ~15 pictures/s handed
+                # over; 'full' pictures still need scaling in software (~35 ms each at 4K)
+                extra = 35.0 if mode == "full" else 2.0
+                costs[mode] = float(r.get("decode_ms") or 99) * 60 + (float(r.get("convert_ms") or 0) + extra) * 15
         except Exception as exc:  # noqa: BLE001
             logging.warning("decoder probe %s failed: %r", kind, exc)
+    if costs:
+        plan = min(costs, key=costs.get)
+    logging.info("decoder plan %s (costs %s)", plan, costs)
     try:
         cache.write_text(json.dumps({"key": key, "plan": plan}), encoding="utf-8")
     except OSError:
