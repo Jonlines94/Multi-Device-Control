@@ -7,8 +7,11 @@ import { tileStatus, statusDot, appText, STATUS_COLOR } from './wallcommon.js';
 import { openDeviceSelector } from './wallselect.js';
 import { openExpanded, closeExpanded, expandedDeviceId } from './wallexpand.js';
 import { createRemote } from './remote.js';
+import { launchTask } from './operations.js';
+import { startSignIn } from './appshared.js';
 
-// SCREEN WALL: a 5 x 5 multiviewer of managed devices (positions 1-25, row by row).
+// SCREEN WALL: a multiviewer of managed devices (1-25 screens, row by row; 0.21.0 the number of screens and the
+// wall's group are set in WALL SETTINGS - a group wall shows and controls only that group's devices).
 // Assignments live in the database and are saved the moment they change. Tiles are drawn from the CENTRAL
 // device state: no per-tile polling. The screen area never fakes a picture - no device offers a screen source
 // today, so every populated tile shows SCREEN PREVIEW NOT AVAILABLE.
@@ -85,7 +88,7 @@ function paintFrame(t, id, m) {
 function setWall(wall) {
   W.wall = wall;
   const i = W.walls.findIndex((w) => w.id === wall.id);
-  if (i >= 0) W.walls[i] = { ...W.walls[i], name: wall.name, assigned: wall.assigned, is_default: wall.is_default };
+  if (i >= 0) W.walls[i] = { ...W.walls[i], name: wall.name, assigned: wall.assigned, is_default: wall.is_default, size: wall.size, group_id: wall.group_id, group_name: wall.group_name };
   draw();
 }
 // The wall is "visible": tell the server so it can start the previews it needs (none exist today) and
@@ -102,13 +105,18 @@ function report(force) {
 // ------------------------------------------------------------------ page / toolbar ----
 function meta() {
   const w = W.wall;
-  return w ? `${w.name}  ·  ${w.slots} SLOTS  ·  ${w.assigned} ASSIGNED` : '';
+  if (!w) return '';
+  return [w.name, `${w.size || w.slots} SCREENS`, `${w.assigned} ASSIGNED`, w.group_name ? `GROUP: ${w.group_name.toUpperCase()}` : null,
+    w.hidden_assigned ? `${w.hidden_assigned} HIDDEN` : null].filter(Boolean).join('  ·  ');
 }
 function actions() {
   const sel = h('select', { class: 'wall-select', 'aria-label': 'Wall', onchange: (e) => loadWall(Number(e.target.value)) },
     ...W.walls.map((w) => h('option', { value: String(w.id), text: w.name + (w.is_default ? '  (default)' : ''), selected: W.wall && w.id === W.wall.id })));
   const menu = h('button', { class: 'btn icon', type: 'button', 'aria-label': 'Wall options', title: 'Wall options', onclick: (e) => wallMenu(e.currentTarget) }, icon('more', 15));
+  const missing = missingFromWall();
   return [sel, menu,
+    missing.length ? h('button', { class: 'btn', type: 'button', id: 'wall-fill-btn', title: `Put the ${W.wall.group_name} devices that are not on this wall into its empty screens`, onclick: () => fillWall(false) },
+      icon('plus', 14), `Add ${missing.length} from ${W.wall.group_name}`) : null,
     h('button', { class: 'btn' + (W.ctrl ? ' primary' : ''), type: 'button', id: 'wall-remote-btn', title: 'Control several devices on this wall at once', onclick: () => setCtrl(!W.ctrl) }, icon('control', 14), W.ctrl ? 'Close remote' : 'Remote'),
     h('button', { class: 'btn' + (W.edit ? ' primary' : ''), type: 'button', id: 'wall-edit-btn', onclick: () => { W.edit = !W.edit; if (W.edit) setCtrl(false, true); draw(); } }, icon('edit', 14), W.edit ? 'Done' : 'Edit wall'),
     h('button', { class: 'btn', type: 'button', id: 'wall-mode-btn', onclick: () => setMode(true) }, icon('expand', 14), 'Wall mode')];
@@ -120,7 +128,8 @@ function wallMenu(anchor) {
   const away = (e) => { if (!menu.contains(e.target)) close(); };
   const item = (label, fn, danger) => h('button', { class: 'wm-item' + (danger ? ' danger' : ''), type: 'button', text: label, onclick: () => { close(); fn(); } });
   const menu = h('div', { class: 'wall-menu', role: 'menu' },
-    item('New wall…', () => nameDialog('New wall', '', 'Create wall', async (n) => { const r = await api.post('/screen-walls', { name: n }); await loadWalls(r.wall.id); })),
+    item('New wall…', () => wallSettings(null)),
+    item('Screens and group…', () => wallSettings(w)),
     item('Rename wall…', () => nameDialog('Rename wall', w.name, 'Rename', async (n) => { setWall((await api.patch(`/screen-walls/${w.id}`, { name: n })).wall); })),
     item('Duplicate wall…', () => nameDialog('Duplicate wall', `${w.name} Copy`, 'Duplicate', async (n) => { const r = await api.post(`/screen-walls/${w.id}/duplicate`, { name: n }); await loadWalls(r.wall.id); })),
     w.is_default ? null : item('Set as default wall', async () => { setWall((await api.post(`/screen-walls/${w.id}/default`)).wall); await loadWalls(w.id); }),
@@ -143,6 +152,96 @@ function nameDialog(title, initial, confirmLabel, run) {
     footer: [h('button', { class: 'btn quiet', type: 'button', text: 'Cancel', onclick: () => m.close() }), h('button', { class: 'btn primary', type: 'button', text: confirmLabel, onclick: go })] });
   setTimeout(() => { input.focus(); input.select(); }, 30);
 }
+// ------------------------------------------------------------------ wall settings (0.21.0) ----
+// How many screens the wall shows (1-25, laid out automatically) and which group it is for.
+function layoutOf(n) {
+  let best = null;
+  for (let c = 1; c <= 5; c += 1) {
+    const r = Math.ceil(n / c); if (r > 5) continue;
+    const score = [Math.max(c, r), c * r - n, -c];
+    if (!best || score[0] < best[0][0] || (score[0] === best[0][0] && (score[1] < best[0][1] || (score[1] === best[0][1] && score[2] < best[0][2])))) best = [score, c, r];
+  }
+  return { cols: best[1], rows: best[2] };
+}
+function wallSettings(w) {
+  const creating = !w;
+  const name = h('input', { type: 'text', maxLength: 40, value: w ? w.name : '', 'aria-label': 'Wall name', autocomplete: 'off', spellcheck: false });
+  const size = h('input', { type: 'range', min: 1, max: 25, step: 1, value: String(w ? (w.size || 25) : 25), 'aria-label': 'Number of screens', id: 'wall-size' });
+  const num = h('input', { type: 'number', min: 1, max: 25, value: size.value, 'aria-label': 'Number of screens (type)', class: 'wset-num' });
+  const shape = h('div', { class: 'wset-shape', 'aria-hidden': 'true' });
+  const shapeText = h('div', { class: 'faint wset-shape-text' });
+  const group = h('select', { 'aria-label': 'Group', id: 'wall-group' }, h('option', { value: '', text: 'No group - any device' }),
+    ...state.groups.map((g) => h('option', { value: String(g.id), text: `${g.name} (${g.member_count != null ? g.member_count : (g.device_ids || []).length})`, selected: w && w.group_id === g.id })));
+  const fill = h('input', { type: 'checkbox', id: 'wall-fill', checked: creating });
+  const fillRow = h('label', { class: 'wset-check' }, fill, h('span', { text: 'Put this group\'s devices on the wall now (empty screens first)' }));
+  const replace = h('input', { type: 'checkbox', id: 'wall-replace' });
+  const replaceRow = h('label', { class: 'wset-check' }, replace, h('span', { text: 'Start from an empty wall (take everything else off)' }));
+  const err = h('div', { class: 'wall-err' });
+  const note = h('div', { class: 'faint wset-note' });
+  const paint = () => {
+    const n = Math.max(1, Math.min(25, Number(size.value) || 25));
+    const { cols, rows } = layoutOf(n);
+    clear(shape); shape.style.gridTemplateColumns = `repeat(${cols}, 1fr)`;
+    for (let i = 0; i < cols * rows; i += 1) shape.append(h('span', { class: i < n ? 'on' : '' }));
+    shapeText.textContent = `${n} screen${n === 1 ? '' : 's'}  ·  ${cols} across × ${rows} down`;
+    const g = state.groups.find((x) => String(x.id) === group.value);
+    fillRow.hidden = !g; replaceRow.hidden = !g || !fill.checked || creating;
+    const shownNow = w ? w.assigned + (w.hidden_assigned || 0) : 0;
+    note.textContent = w && n < (w.size || 25) && shownNow ? 'Devices past the new number are kept, hidden. Make the wall bigger again to bring them back.'
+      : g ? `Only ${g.name} devices can go on this wall, and only they are shown and controlled.` : '';
+  };
+  size.addEventListener('input', () => { num.value = size.value; paint(); });
+  num.addEventListener('input', () => { const v = Math.max(1, Math.min(25, Number(num.value) || 1)); size.value = String(v); paint(); });
+  group.addEventListener('change', () => { if (!creating) fill.checked = !!group.value && group.value !== String(w.group_id || ''); paint(); });
+  fill.addEventListener('change', paint);
+  const go = async () => {
+    err.textContent = '';
+    const n = Math.max(1, Math.min(25, Number(size.value) || 25));
+    const gid = group.value ? Number(group.value) : null;
+    try {
+      let wall;
+      if (creating) {
+        wall = (await api.post('/screen-walls', { name: name.value, size: n, group_id: gid, fill: !!gid && fill.checked })).wall;
+        m.close(); await loadWalls(wall.id); return;
+      }
+      const body = { size: n };
+      if (name.value.trim() !== w.name) body.name = name.value;
+      if (gid) body.group_id = gid; else body.clear_group = true;
+      wall = (await api.patch(`/screen-walls/${w.id}`, body)).wall;
+      if (gid && fill.checked) wall = (await api.post(`/screen-walls/${w.id}/fill`, { replace: replace.checked })).wall;
+      m.close();
+      W.picked.clear();
+      await loadWalls(wall.id);
+      toast('Wall saved', 'ok');
+    } catch (e) { err.textContent = e.message; }
+  };
+  const m = openModal({ title: creating ? 'New wall' : 'Screens and group', body: [
+    h('div', { class: 'field' }, h('label', { text: 'Wall name' }), name),
+    h('div', { class: 'field' }, h('label', { for: 'wall-size', text: 'Number of screens' }), h('div', { class: 'wset-size' }, size, num)),
+    h('div', { class: 'wset-preview' }, shape, shapeText),
+    h('div', { class: 'field' }, h('label', { for: 'wall-group', text: 'Group' }), group,
+      h('div', { class: 'faint wset-help' }, 'Groups are yours to name (for example Crew ATV, Guest ATV, Owner ATV). Make and fill them under ', h('a', { href: '#/groups', text: 'Groups', onclick: () => m.close() }), '.')),
+    fillRow, replaceRow, note, err],
+    footer: [h('button', { class: 'btn quiet', type: 'button', text: 'Cancel', onclick: () => m.close() }), h('button', { class: 'btn primary', type: 'button', id: 'wall-settings-save', text: creating ? 'Create wall' : 'Save', onclick: go })] });
+  paint();
+  setTimeout(() => { name.focus(); if (creating) name.select(); }, 30);
+}
+const inGroup = (id) => { if (!W.wall || !W.wall.group_id) return true; const d = deviceById(id); return !!d && (d.group_ids || []).includes(W.wall.group_id); };
+function missingFromWall() {
+  const w = W.wall;
+  if (!w || !w.group_id || W.mode) return [];
+  const shown = new Set(w.slot_list.map((s) => s.device_id).filter((x) => x != null));
+  if (!w.slot_list.some((s) => s.device_id == null && !s.removed_name)) return [];      // no empty screen to put them in
+  return state.devices.filter((d) => (d.lifecycle || 'ACTIVE') === 'ACTIVE' && (d.group_ids || []).includes(w.group_id) && !shown.has(d.id)).map((d) => d.id);
+}
+async function fillWall(replace) {
+  try {
+    const r = await api.post(`/screen-walls/${W.wall.id}/fill`, { replace });
+    setWall(r.wall);
+    toast(r.did_not_fit ? `${r.placed} added - ${r.did_not_fit} did not fit. Give the wall more screens in Screens and group.` : `${r.placed} added`, r.did_not_fit ? 'warn' : 'ok', 5000);
+  } catch (e) { toast(e.message, 'error'); }
+}
+
 async function deleteWall() {
   const w = W.wall;
   if (W.walls.length <= 1) { toast('At least one wall is required. Rename it or clear its slots instead.', 'warn', 5000); return; }
@@ -165,6 +264,9 @@ function draw() {
   clear(W.grid);
   W.tiles = [];
   if (!W.wall) return;
+  const cols = W.wall.columns || 5, rows = W.wall.rows || 5;
+  W.grid.style.setProperty('--cols', String(cols)); W.grid.style.setProperty('--rows', String(rows));
+  W.grid.setAttribute('aria-label', `Screen wall, ${cols} columns by ${rows} rows`);
   W.wall.slot_list.forEach((s) => { const t = buildTile(s); W.tiles.push(t); W.grid.append(t); });
   drawPanel();
 }
@@ -178,7 +280,8 @@ function buildTile(s) {
   const dead = s.device_id != null && !d;                      // retired / replaced: no longer an active device
   const t = h('div', { class: 'wtile', dataset: { pos: String(p) }, role: 'group', 'aria-label': `Slot ${p}` });
   if (W.edit) t.append(h('div', { class: 'wnum', text: PAD(p) }));
-  if (d) populated(t, s, d);
+  if (d && !inGroup(d.id)) outOfGroupTile(t, s, d);
+  else if (d) populated(t, s, d);
   else if (removed || dead) removedTile(t, s, dead ? 'Device unavailable' : s.removed_name);
   else emptyTile(t, s);
   if (W.edit && (d || removed || dead)) dnd(t, s);
@@ -220,18 +323,29 @@ function populated(t, s, d) {
     t.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openExpanded(d.id); } });
   }
 }
-const sig = (d) => [d.room_name, d.platform, d.location_path, tileStatus(d), appText(d), W.ctrl, W.picked.has(d.id)].join('|');
+const sig = (d) => [d.room_name, d.platform, d.location_path, tileStatus(d), appText(d), W.ctrl, W.picked.has(d.id), inGroup(d.id)].join('|');
+// A group wall never shows or controls a device that is not in its group (it was taken out of the group, say).
+function outOfGroupTile(t, s, d) {
+  t.classList.add('removed', 'not-in-group');
+  t.dataset.sig = sig(d);
+  t.append(h('div', { class: 'wscreen' }, h('div', { class: 'wnp' },
+    h('div', { class: 'wnp-name', text: d.room_name }),
+    h('div', { class: 'wnp-msg bad', text: `NOT IN ${String(W.wall.group_name || 'THIS GROUP').toUpperCase()}` }),
+    W.mode ? null : h('button', { class: 'btn small', type: 'button', text: 'CLEAR SLOT', onclick: () => clearSlot(s.position) }))));
+  if (W.edit) editBar(t, s, true);
+}
 
 // ------------------------------------------------------------------ wall remote (0.20.0) ----
 // One remote for many devices: the buttons and the keyboard go to every chosen tile at the same time.
-const wallDeviceIds = () => (W.wall ? W.wall.slot_list.map((s) => s.device_id).filter((id) => id != null && deviceById(id)) : []);
+const wallDeviceIds = () => (W.wall ? W.wall.slot_list.map((s) => s.device_id).filter((id) => id != null && deviceById(id) && inGroup(id)) : []);
+const pickedIds = () => { const ids = wallDeviceIds(); return [...W.picked].filter((id) => ids.includes(id)); };
 function setCtrl(on_, quiet) {
   if (on_ === W.ctrl) return;
   W.ctrl = on_;
   if (on_) {
     W.edit = false;
     if (!W.picked.size) wallDeviceIds().forEach((id) => W.picked.add(id));     // start with the whole wall
-    W.remote = createRemote({ getTargets: () => [...W.picked].filter((id) => wallDeviceIds().includes(id)), fanOut: true });
+    W.remote = createRemote({ getTargets: pickedIds, fanOut: true });
   } else if (W.remote) { W.remote.destroy(); W.remote = null; }
   drawPanel();
   if (!quiet) draw();
@@ -265,10 +379,61 @@ function drawPanel() {
     h('button', { class: 'btn small', type: 'button', text: 'Google TV', onclick: () => pickWhere((id) => deviceById(id).provider === 'ANDROID_TV') }),
     h('button', { class: 'btn small quiet', type: 'button', text: 'None', onclick: () => pickWhere(() => false) }));
   const hint = h('div', { class: 'wr-hint', text: 'Click tiles to choose which devices follow this remote. Tick "Keyboard" on the remote to use the arrow keys, Enter and Backspace.' });
-  const body = h('div', { class: 'wr-body' }, head, quick, W.remote.el, hint);
+  const body = h('div', { class: 'wr-body' }, head, quick, W.remote.el, appsSection(), hint);
   if (W.panel) W.panel.replaceWith(body); else W.root.append(body);
   W.panel = body; W.panel.classList.add('wall-remote');
   W.root.classList.add('with-remote');
+}
+
+// APPS (0.21.0): one press opens the same application on every chosen device. Each device gets its own id:
+// the Apple TV bundle ID, or the Google TV package mapped to it under Applications.
+function appsSection() {
+  const out = h('div', { class: 'wr-result', role: 'status', 'aria-live': 'polite' });
+  const favs = state.favourites || [];
+  const run = async (app, btn) => {
+    const ids = pickedIds();
+    if (!ids.length) { toast('Choose at least one device on the wall', 'warn'); return; }
+    btn.disabled = true; out.textContent = `Opening ${app.name} on ${ids.length} device${ids.length === 1 ? '' : 's'}…`;
+    try {
+      const res = await Promise.all(ids.map((id) => launchTask(app)(id)));
+      const ok = res.filter((r) => r.status === 'success').length;
+      const unsup = res.filter((r) => r.status === 'unsupported').length;
+      out.textContent = `${app.name} → ${ok} of ${ids.length} devices` + (unsup ? ` · ${unsup} have no id for this app on their platform (set it under Applications)` : '')
+        + (ok + unsup < ids.length ? ` · ${ids.length - ok - unsup} did not respond` : '');
+    } finally { btn.disabled = false; }
+  };
+  const grid = h('div', { class: 'wr-apps' }, ...favs.map((f) => {
+    const b = h('button', { class: 'btn small wr-app', type: 'button', title: `Open ${f.name} on every chosen device\nApple TV: ${f.bundle_id || '-'}\nGoogle TV: ${f.android_id || 'not set'}` }, f.name);
+    b.onclick = () => run(f, b);
+    return b;
+  }));
+  const other = h('input', { type: 'text', class: 'mono', placeholder: 'Bundle ID, e.g. com.apple.TVWatchList', 'aria-label': 'Application bundle ID', spellcheck: false, autocomplete: 'off' });
+  const go = h('button', { class: 'btn small', type: 'button', text: 'Open' });
+  go.onclick = () => { const id = other.value.trim(); if (!id) { other.focus(); return; } run({ name: id, bundle_id: id, android_id: id }, go); };
+  other.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') go.click(); });
+  const signin = h('button', { class: 'btn small', type: 'button', id: 'wall-signin-btn', title: 'Sign the chosen devices in to a streaming application with the accounts assigned under Accounts' }, icon('accounts', 13), 'Sign in…');
+  signin.onclick = () => signInDialog();
+  return h('div', { class: 'wr-sec' },
+    h('div', { class: 'wr-sec-head' }, h('span', { text: 'Apps' }), h('a', { href: '#/applications', class: 'faint', text: 'Manage' })),
+    favs.length ? grid : h('div', { class: 'faint', text: 'No favourite applications yet. Add them under Applications.' }),
+    h('div', { class: 'wr-other' }, other, go),
+    h('div', { class: 'wr-sec-head' }, h('span', { text: 'Accounts' })), signin, out);
+}
+// SIGN IN: the same gated sign-in as the Accounts page (accounts and credentials stay in the vault; the wall only
+// chooses the devices). Only applications that have a sign-in method are offered.
+async function signInDialog() {
+  const ids = pickedIds();
+  if (!ids.length) { toast('Choose at least one device on the wall', 'warn'); return; }
+  let apps = [];
+  try { apps = ((await api.get('/apps/catalogue')).applications || []).filter((a) => a.provisioner && a.provisioner !== 'NONE'); } catch (e) { toast(e.message, 'error'); return; }
+  if (!apps.length) { toast('No application has a sign-in method yet', 'warn'); return; }
+  let pick = apps[0].id;
+  const list = h('div', { class: 'see-list', role: 'radiogroup', 'aria-label': 'Application' }, ...apps.map((a, i) => h('label', { class: 'see-opt' },
+    h('input', { type: 'radio', name: 'wsi', checked: i === 0, onchange: () => { pick = a.id; } }), h('span', null, h('b', { text: a.name }), a.notes ? h('span', { class: 'faint', text: a.notes }) : null))));
+  const m = openModal({ title: `Sign in on ${ids.length} device${ids.length === 1 ? '' : 's'}`, body: [
+    h('p', { class: 'faint', style: { marginTop: 0 }, text: 'Each device signs in with the account assigned to it under Accounts. Devices with no account, not paired, or on a platform the application does not support are skipped and listed.' }), list],
+    footer: [h('button', { class: 'btn quiet', type: 'button', text: 'Cancel', onclick: () => m.close() }),
+      h('button', { class: 'btn primary', type: 'button', text: 'Start sign-in', onclick: () => { m.close(); startSignIn(pick, ids); } })] });
 }
 
 function emptyTile(t, s) {
@@ -297,7 +462,7 @@ function dnd(t, s) {
 
 // ------------------------------------------------------------------ slot actions (all save immediately) ----
 function selectFor(position) {
-  openDeviceSelector({ wall: W.wall, position, onDone: (wall) => setWall(wall), onJump: (p) => flash(p) });
+  openDeviceSelector({ wall: W.wall, position, lockGroup: W.wall.group_id || null, onDone: (wall) => setWall(wall), onJump: (p) => flash(p) });
 }
 async function clearSlot(position) {
   try { setWall((await api.del(`/screen-walls/${W.wall.id}/slots/${position}`)).wall); } catch (e) { toast(e.message, 'error'); }
@@ -377,7 +542,7 @@ export const screenWallPage = {
     document.addEventListener('keydown', onKey);
     document.addEventListener('mousemove', onMove);
     document.addEventListener('visibilitychange', onVis);
-    W.offs = [on('devices', onDevices), on('favourites', () => {})];
+    W.offs = [on('devices', onDevices), on('favourites', () => drawPanel()), on('groups', () => { if (W.wall) draw(); })];
     try { await loadWalls(); } catch (e) { root.append(h('div', { class: 'faint', text: e.message })); }
   },
   onDevices,

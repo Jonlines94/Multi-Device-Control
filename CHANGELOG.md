@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.21.0 - Wall size, group walls, apps on the wall remote
+* **Choose how many screens a wall shows (1 to 25).** Wall options (the ... button) > **Screens and group**. The
+  grid lays itself out to keep the screens as big as possible (for example 10 screens = 4 across x 3 down,
+  6 = 3 x 2). Making a wall smaller never loses a device: anything past the new number is kept, hidden, and
+  comes back when you make the wall bigger.
+* **Group walls.** Give a wall a group (your own names, for example Crew ATV, Guest ATV, Owner ATV, made under
+  Groups). That wall then only offers, shows and controls that group's devices. Tick "Put this group's devices
+  on the wall now" to fill it in one go. When a TV is added to the group later, an **Add 1 from Crew ATV**
+  button appears on the wall. A TV taken out of the group shows NOT IN CREW ATV and the remote leaves it alone.
+* **Apps on the wall remote.** Your favourite applications are buttons on the wall remote: one press opens the
+  app on every chosen device at once. Apple TVs get the app's bundle ID and Google TVs get the Google TV package
+  mapped to it under Applications. You can also type any bundle ID and press Open.
+* **Sign in from the wall.** "Sign in..." on the wall remote starts the same sign-in as the Accounts page for
+  the chosen devices. Each device uses the account assigned to it, and devices with no account, not paired or
+  not supported are listed as skipped.
+* Database v11 (two new wall columns, added automatically; a backup is taken first).
+
 ## 0.20.0 - Screen Wall remote
 * **New: control many devices at once from the Screen Wall.** Click **Remote** in the Screen Wall toolbar. A
   remote opens beside the wall and every tile is chosen to start with. Click tiles to add or remove them, or use

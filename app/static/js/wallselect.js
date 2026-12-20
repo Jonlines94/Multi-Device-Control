@@ -5,18 +5,19 @@ import { tileStatus, statusDot } from './wallcommon.js';
 
 // DEVICE SELECTOR: pick the managed device for one slot. Selection saves immediately (no Save / Apply).
 // A device already on THIS wall is shown but not selectable: ALREADY ON THIS WALL - SLOT n, with a jump to it.
-export function openDeviceSelector({ wall, position, title, onDone, onJump }) {
+export function openDeviceSelector({ wall, position, title, onDone, onJump, lockGroup = null }) {
   const onWall = new Map(wall.slot_list.filter((s) => s.device_id != null).map((s) => [s.device_id, s.position]));
   const here = wall.slot_list[position - 1];
-  let q = '', platform = '', group = '', location = '', onlineOnly = false;
+  let q = '', platform = '', group = lockGroup ? String(lockGroup) : '', location = '', onlineOnly = false;
   const list = h('div', { class: 'wsel-list', role: 'listbox' });
   const count = h('span', { class: 'wsel-count' });
   const search = h('input', { type: 'text', placeholder: 'Search by name', 'aria-label': 'Search devices by name', autocomplete: 'off', spellcheck: false, oninput: (e) => { q = e.target.value.trim().toLowerCase(); draw(); } });
   const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Platform' });
   const segs = [['', 'All'], ['APPLE_TV', 'Apple TV'], ['ANDROID_TV', 'Google TV']];
   const redrawSeg = () => { clear(seg); segs.forEach(([v, l]) => seg.append(h('button', { class: 'seg-btn' + (platform === v ? ' on' : ''), type: 'button', text: l, onclick: () => { platform = v; redrawSeg(); draw(); } }))); };
-  const groupSel = h('select', { 'aria-label': 'Group', onchange: (e) => { group = e.target.value; draw(); } }, h('option', { value: '', text: 'Any group' }),
-    ...state.groups.map((g) => h('option', { value: String(g.id), text: g.name })));
+  // a GROUP WALL (0.21.0) only takes its own group's devices: the group filter is fixed
+  const groupSel = h('select', { 'aria-label': 'Group', disabled: !!lockGroup, title: lockGroup ? 'This wall shows one group only (change it in Screens and group)' : '', onchange: (e) => { group = e.target.value; draw(); } }, h('option', { value: '', text: 'Any group' }),
+    ...state.groups.map((g) => h('option', { value: String(g.id), text: g.name, selected: String(g.id) === group })));
   const locs = [...new Set(state.devices.map((d) => d.location_path).filter(Boolean))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   const locSel = h('select', { 'aria-label': 'Location', onchange: (e) => { location = e.target.value; draw(); } }, h('option', { value: '', text: 'Any location' }),
     ...locs.map((l) => h('option', { value: l, text: l })));

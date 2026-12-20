@@ -51,7 +51,7 @@ def test_wall_mode_and_edit_features_present():
                    "DEVICE REMOVED", "SELECT REPLACEMENT", "draggable", "dragstart"):
         assert needle in s, needle
     assert "ALREADY ON THIS WALL" in src("wallselect.js")
-    for sel in (".wall-grid", "repeat(5, var(--tw))", "body.wall-mode .rail", "16 / 9"):
+    for sel in (".wall-grid", "repeat(var(--cols), var(--tw))", "body.wall-mode .rail", "16 / 9"):
         assert sel in CSS, sel
 
 

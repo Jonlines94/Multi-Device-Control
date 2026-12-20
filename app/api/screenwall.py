@@ -1,4 +1,4 @@
-"""SCREEN WALL API: saved 5x5 walls, slot assignment, move / swap, and the honest per-device screen capability.
+"""SCREEN WALL API: saved walls (1-25 screens, optionally one group's devices only), slot assignment, move / swap, and the honest per-device screen capability.
 
 Assignments are stored in the database (app/database/wall_store.py). Live device state is NOT polled here: the
 browser already receives it from the central fleet refresh, so a wall never adds polling loops. `/state` is the
@@ -30,6 +30,25 @@ def _need(action: str) -> None:
 
 class WallName(BaseModel):
     name: str
+
+
+class WallCreate(BaseModel):
+    name: str
+    size: Optional[int] = None            # 0.21.0: how many screens (1-25), default 25
+    group_id: Optional[int] = None        # 0.21.0: a wall for one group
+    fill: bool = False                    # put the group's devices on it straight away
+
+
+class WallUpdate(BaseModel):
+    """Every field is optional: send only what changes. group_id null = no group (send `clear_group`)."""
+    name: Optional[str] = None
+    size: Optional[int] = None
+    group_id: Optional[int] = None
+    clear_group: bool = False
+
+
+class FillBody(BaseModel):
+    replace: bool = False
 
 
 class DuplicateBody(BaseModel):
@@ -93,9 +112,9 @@ async def list_walls(request: Request):
 
 
 @router.post("")
-async def create_wall(body: WallName, request: Request):
+async def create_wall(body: WallCreate, request: Request):
     _need("screenwall.manage")
-    return {"wall": db_of(request).walls.create_wall(body.name)}
+    return {"wall": db_of(request).walls.create_wall(body.name, body.size, body.group_id, body.fill)}
 
 
 @router.get("/capabilities")
@@ -125,9 +144,26 @@ async def wall_state(wall_id: int, request: Request):
 
 
 @router.patch("/{wall_id}")
-async def rename_wall(wall_id: int, body: WallName, request: Request):
+async def update_wall(wall_id: int, body: WallUpdate, request: Request):
+    """Rename, change the number of screens, and / or set the wall's group - in one call."""
     _need("screenwall.manage")
-    return {"wall": db_of(request).walls.rename_wall(wall_id, body.name)}
+    walls = db_of(request).walls
+    wall = None
+    if body.name is not None:
+        wall = walls.rename_wall(wall_id, body.name)
+    if body.size is not None or body.group_id is not None or body.clear_group:
+        group = None if body.clear_group else (body.group_id if body.group_id is not None else "keep")
+        wall = walls.set_layout(wall_id, body.size, group)
+        await asyncio.to_thread(stream_manager.close_wall, wall_id)   # the wall's devices may have changed
+    return {"wall": wall or walls.get_wall(wall_id)}
+
+
+@router.post("/{wall_id}/fill")
+async def fill_wall(wall_id: int, request: Request, body: FillBody = FillBody()):
+    """Put the wall's group devices on it (empty slots first; `replace` starts from an empty wall)."""
+    _need("screenwall.edit")
+    out = db_of(request).walls.fill_from_group(wall_id, body.replace)
+    return out
 
 
 @router.post("/{wall_id}/default")
@@ -175,9 +211,9 @@ async def wall_view(wall_id: int, body: ViewBody, request: Request):
     if not body.visible:
         await asyncio.to_thread(stream_manager.close_wall, wall_id)
         return {"streams": stream_manager.summary()}
-    wall = walls.get_wall(wall_id)
     db = db_of(request)
-    devices = [db.get_device(s["device_id"]) for s in wall["slot_list"] if s["device_id"] is not None]
+    # only what the wall SHOWS: its visible slots, and on a group wall only group members
+    devices = [db.get_device(i) for i in walls.wall_device_ids(wall_id)]
     devices = db.screen_sources.attach([d for d in devices if d])
     started = await asyncio.to_thread(stream_manager.open_wall, wall_id, devices)
     return {"previews": started, "streams": stream_manager.summary()}

@@ -29,6 +29,8 @@ Schema versions (PRAGMA user_version):
     9               0.12.0: device_screen_sources (per-device SCREEN SOURCE mapping; credentials stay in the vault).
     8               0.11.0: Screen Wall: screen_walls, screen_wall_slots (+ delete trigger on devices). Additive;
                     the default "Main Wall" with 25 empty slots is created when no wall exists.
+    11              0.21.0: screen_walls.size (how many of the 25 slots the wall shows, 1-25) and
+                    screen_walls.group_id (a wall that belongs to one group). Additive columns, added on start.
 """
 from __future__ import annotations
 
@@ -47,7 +49,7 @@ from app.providers.base import PLATFORM_LABELS, PLATFORM_SHORT, capabilities_for
 
 log = logging.getLogger("atvfc.db")
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 PROVIDERS = ("APPLE_TV", "ANDROID_TV")
 
@@ -438,7 +440,9 @@ CREATE TABLE IF NOT EXISTS screen_walls (
     name TEXT NOT NULL,
     is_default INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    size INTEGER NOT NULL DEFAULT 25,        -- 0.21.0: how many screens the wall shows (1-25)
+    group_id INTEGER REFERENCES groups(id) ON DELETE SET NULL   -- 0.21.0: a group wall
 );
 CREATE TABLE IF NOT EXISTS screen_wall_slots (
     slot_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -658,6 +662,7 @@ class Database:
             self._ensure_device_columns(c)
             c.executescript(FLEET_SCHEMA)
             c.executescript(WALL_SCHEMA)
+            self._ensure_wall_columns(c)
             c.executescript(SCREEN_SOURCE_SCHEMA)
             c.executescript(APP_ACCOUNTS_SCHEMA)
             self.appaccounts.import_legacy(c)
@@ -698,6 +703,7 @@ class Database:
                 self._migrate_6_to_7(c)
             if version < 8:
                 self._migrate_7_to_8(c)
+            # v10 -> v11 adds two screen_walls columns: added idempotently by init() (_ensure_wall_columns)
             # v8 -> v9 adds device_screen_sources and v9 -> v10 the application account tables: both created idempotently by init(); nothing to alter
             c.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             c.execute("COMMIT")
@@ -832,6 +838,15 @@ class Database:
         """Screen Wall. Purely additive: the two wall tables, their indexes and the device-delete trigger are
         created by init() (idempotent) right after the migrations, and the default "Main Wall" with its 25
         empty slots is created there too. No existing table is altered."""
+
+    @staticmethod
+    def _ensure_wall_columns(c: sqlite3.Connection) -> None:
+        """0.21.0 (v11): walls made before this version get size 25 (unchanged picture) and no group."""
+        cols = {r[1] for r in c.execute("PRAGMA table_info(screen_walls)")}
+        if "size" not in cols:
+            c.execute("ALTER TABLE screen_walls ADD COLUMN size INTEGER NOT NULL DEFAULT 25")
+        if "group_id" not in cols:
+            c.execute("ALTER TABLE screen_walls ADD COLUMN group_id INTEGER REFERENCES groups(id) ON DELETE SET NULL")
 
     @staticmethod
     def _ensure_default_wall(c: sqlite3.Connection) -> None:
