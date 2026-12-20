@@ -117,7 +117,7 @@ function bridgeBox() {
   } else if (p && p.device_id === L.id && p.state === 'ERROR') pairArea.append(h('div', { class: 'lab-status bad', style: 'margin-top:6px', text: p.text }));
   box.append(h('div', { class: 'field' }, h('label', { text: 'Pairing for screen view' }),
     dev.paired ? h('div', { class: 'lab-status ok', text: `Paired${dev.pairing && dev.pairing.name ? ` as ${dev.pairing.name}` : ''}${dev.pairing && dev.pairing.paired_at ? `, ${dev.pairing.paired_at.replace('T', ' ')}` : ''}` })
-      : h('div', { class: 'lab-status warn', text: 'Not paired' }),
+      : h('div', { class: 'lab-status warn', text: dev.replaced ? 'Pairing was replaced by another Apple TV - pair again' : 'Not paired' }),
     h('div', { class: 'hint', text: `On the Apple TV open Settings, Remotes and Devices, Remote App and Devices, then press Pair. Apple TV ${dev.ip || '(no IP address on record)'}.` }),
     h('div', { class: 'row', style: 'gap:8px;margin-top:6px' }, pairBtn, dev.paired ? forget : null), pairArea));
   const w = b.wall || {};

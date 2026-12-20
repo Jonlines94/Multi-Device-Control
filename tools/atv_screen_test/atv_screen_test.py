@@ -34,7 +34,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-TOOL_VERSION = "1.4.3"
+TOOL_VERSION = "1.4.4"
 TITLE = "Apple TV Screen Test"
 SCREENSHOT_SECONDS = 20
 N = 5 if sys.platform == "darwin" else 4      # number of steps shown
@@ -639,8 +639,10 @@ async def pair_by_address(before: set[str]) -> str:
     builtins.input = lambda prompt="": UI.ask_pin()  # type: ignore[assignment]
     cls = _manual_pairing_service_class()
     identifier = ""
+    import uuid
+    own_id = f"atv-{uuid.uuid4().hex[:16]}"   # tvOS sends no identifier on the pairing screen
     for port, peer in ports:
-        service = cls(peer.get("identifier") or "unknown", host, port, connect_timeout=5)
+        service = cls(peer.get("identifier") or own_id, host, port, connect_timeout=5)
         try:
             await service.open_stream()
             async with service:

@@ -33,13 +33,14 @@ import sys
 import threading
 import time
 import traceback
+import uuid
 from pathlib import Path
 from typing import Any, Optional
 
 import atvlink as L
 import fastdecode
 
-BRIDGE_VERSION = "1.3.1"
+BRIDGE_VERSION = "1.3.2"
 _out_lock = threading.Lock()
 
 
@@ -97,8 +98,12 @@ async def pair(host: str) -> None:
     builtins.input = ask_pin  # type: ignore[assignment]   (pymobiledevice3 asks for the PIN with input())
     cls = L._manual_pairing_service_class()
     identifier, name, last = "", "", ""
+    # The pairing record is saved under the Apple TV's identifier - but on the pairing screen tvOS does not send
+    # one, so give every pairing its own name (two Apple TVs once shared "unknown" and the second overwrote the
+    # first, 0.19.2).
+    own_id = f"atv-{uuid.uuid4().hex[:16]}"
     for port, peer in ports:
-        service = cls(peer.get("identifier") or "unknown", host, port, connect_timeout=5)
+        service = cls(peer.get("identifier") or own_id, host, port, connect_timeout=5)
         try:
             await service.open_stream()
             async with service:
@@ -130,6 +135,9 @@ async def connect(host: str, record: str):
     saved = L.load_addresses().get(record) or {}
     first = [49152] + [p for p in (saved.get("ports") or []) if p != 49152]
     opened = await L._tunnel_by_address(record, host, first)
+    if opened is None and await L.tcp_open(host, 49152, 2) and await L.remotepairing_peer(host, 49152) is not None:
+        # The Apple TV answers on its usual port but refused this pairing: searching ports cannot help.
+        raise Stop("THE APPLE TV REFUSED THIS COMPUTER'S PAIRING - PAIR IT AGAIN IN SCREEN CAPTURE LAB")
     if opened is None:      # the ports change when the Apple TV restarts: search again
         found = [p for p, _ in await L.remotepairing_ports(host)]
         opened = await L._tunnel_by_address(record, host, sorted(found, key=lambda p: p != 49152))

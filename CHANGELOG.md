@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.19.2 - Several Apple TVs at once
+* **Fixed: pairing a second Apple TV knocked the first one off.** tvOS sends no identifier on its pairing screen,
+  so every pairing was saved under the same name ("unknown") and each new pairing replaced the one before. Each
+  pairing now gets its own name. Apple TVs paired before this version whose pairing was replaced show **"Pairing
+  was replaced by another Apple TV - pair again"** in Screen Capture Lab; pair them once more.
+* When an Apple TV refuses the pairing, the helper says so straight away ("pair it again") instead of searching
+  all its ports for a minute on every retry.
+* Capture Lab's old "not built into the controller" message now points to the Apple TV live setup.
+* Apple TV Screen Test: the same pairing-name fix.
+
 ## 0.19.1 - Faster live decoding, on the graphics hardware where possible
 * **New decoder in the Screen Bridge.** pymobiledevice3's own decoder turned every 4K frame into a full 4K picture
   (33 MB) and copied it three times: on a test machine it managed only ~17 frames a second, below the Apple TV's

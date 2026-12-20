@@ -65,7 +65,8 @@ async def status(request: Request, device_id: int = 0):
     if device_id:
         d = _device(request, device_id)
         p = ab.device_pairing(device_id)
-        out["device"] = {"id": device_id, "ip": d.get("ip"), "paired": bool(p), "pairing": p}
+        out["device"] = {"id": device_id, "ip": d.get("ip"), "paired": bool(p) and not ab.pairing_replaced(device_id),
+                         "pairing": p, "replaced": ab.pairing_replaced(device_id)}
     return out
 
 

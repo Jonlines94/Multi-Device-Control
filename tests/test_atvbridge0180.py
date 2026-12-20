@@ -323,3 +323,24 @@ def test_speed_test_suggests_live_tiles(bridge):
     assert r["best"] == "libav-d3d11va" and r["hardware"] is True and r["cpus"] == 8
     assert 12 <= r["suggested_live_tiles"] <= 40
     assert ab.hardware_decoder("libav-software") is False and ab.hardware_decoder("videotoolbox-640x360") is True
+
+
+def test_shared_pairing_from_before_0192_asks_the_older_device_to_pair_again(tmp_path, bridge):
+    """Two Apple TVs were saved under the same record "unknown": the later pairing replaced the earlier one."""
+    ab.set_ddi(str(_ddi(tmp_path)))
+    data = ab.load_settings()
+    data["devices"] = {"44": {"record": "unknown", "host": "10.48.52.156", "paired_at": "2026-12-20T08:42:39"},
+                       "36": {"record": "unknown", "host": "10.48.52.121", "paired_at": "2026-12-20T10:06:01"}}
+    ab._save_settings(data)
+    assert ab.pairing_replaced(44) and not ab.pairing_replaced(36)
+    ok, why = ab.ready({**DEVICE, "id": 44, "ip": "10.48.52.156"})
+    assert not ok and "AGAIN" in why
+    assert ab.ready({**DEVICE, "id": 36, "ip": "10.48.52.121"})[0]
+    ab._remember_pairing(44, "atv-1234", "10.48.52.156", "CREW ATV1")      # paired again with its own name
+    assert not ab.pairing_replaced(44) and not ab.pairing_replaced(36)
+
+
+def test_bridge_gives_every_pairing_its_own_name():
+    src = (config.ROOT / "tools" / "atv_screen_bridge" / "bridge.py").read_text(encoding="utf-8")
+    assert 'or "unknown"' not in src and 'own_id = f"atv-{uuid.uuid4().hex[:16]}"' in src
+    assert "REFUSED THIS COMPUTER'S PAIRING" in src

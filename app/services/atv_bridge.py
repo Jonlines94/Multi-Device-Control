@@ -163,6 +163,18 @@ def device_pairing(device_id: int) -> Optional[Dict[str, Any]]:
     return load_settings()["devices"].get(str(device_id))
 
 
+def pairing_replaced(device_id: int) -> bool:
+    """Before 0.19.2 every pairing was saved as "unknown": a later pairing of another Apple TV replaced it. The
+    newest device holding a shared record keeps it; the others must pair again."""
+    devs = load_settings()["devices"]
+    mine = devs.get(str(device_id)) or {}
+    rec = mine.get("record")
+    if not rec:
+        return False
+    sharers = [(v.get("paired_at") or "", k) for k, v in devs.items() if v.get("record") == rec]
+    return len(sharers) > 1 and max(sharers)[1] != str(device_id)
+
+
 def forget_pairing(device_id: int) -> bool:
     data = load_settings()
     gone = data["devices"].pop(str(device_id), None) is not None
@@ -344,8 +356,11 @@ def ready(device: Dict[str, Any]) -> Tuple[bool, str]:
     ok, why = available()
     if not ok:
         return False, why
-    if not device_pairing(int(device["id"])):
+    mine = device_pairing(int(device["id"]))
+    if not mine:
         return False, "PAIR THIS APPLE TV FOR SCREEN VIEW (SCREEN CAPTURE LAB)"
+    if pairing_replaced(int(device["id"])):
+        return False, "PAIR THIS APPLE TV AGAIN FOR SCREEN VIEW - ITS PAIRING WAS REPLACED (SCREEN CAPTURE LAB)"
     ddi = current_ddi()
     if not ddi["ok"]:
         return False, ddi["reason"]
