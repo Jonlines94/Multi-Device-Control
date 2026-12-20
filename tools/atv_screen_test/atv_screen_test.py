@@ -34,7 +34,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-TOOL_VERSION = "1.4.0"
+TOOL_VERSION = "1.4.1"
 TITLE = "Apple TV Screen Test"
 SCREENSHOT_SECONDS = 20
 N = 5 if sys.platform == "darwin" else 4      # number of steps shown
@@ -784,7 +784,14 @@ async def mount_from_folder(rsd, restore: Path) -> None:
     """Install the developer image from an Xcode 'Restore' folder (cryptex on tvOS 27+, image mounter below)."""
     import plistlib
     from packaging.version import Version
-    if Version(rsd.product_version) >= Version("26.4"):
+    manifest = plistlib.loads((restore / "BuildManifest.plist").read_bytes())
+    identities = manifest.get("BuildIdentities") or []
+    variants = sorted({i.get("Info", {}).get("Variant", "?") for i in identities})
+    boards = sorted({i.get("Info", {}).get("DeviceClass", "?") for i in identities})
+    note(f"tvOS image: build {manifest.get('ProductBuildVersion', '?')}, {len(identities)} entries, "
+         f"variants {', '.join(variants)}; boards {', '.join(boards)}")
+    has_cryptex = any(v.endswith("Developer Disk Image Cryptex") for v in variants)
+    if has_cryptex and Version(rsd.product_version) >= Version("26.4"):
         from pymobiledevice3.services.cryptexd import CryptexdService
         try:
             await CryptexdService(rsd).auto_install_ddi(restore)
@@ -794,8 +801,8 @@ async def mount_from_folder(rsd, restore: Path) -> None:
                 raise
             logging.info("cryptex install failed, trying the image mounter: %r", exc)
     from pymobiledevice3.services.mobile_image_mounter import PersonalizedImageMounter
-    manifest = plistlib.loads((restore / "BuildManifest.plist").read_bytes())
-    ident = next(i for i in manifest["BuildIdentities"] if "PersonalizedDMG" in i.get("Manifest", {}))
+    say("Using Apple's personalised image route (the one Xcode uses for this image)...")
+    ident = next(i for i in identities if "PersonalizedDMG" in i.get("Manifest", {}))
     dmg = restore / ident["Manifest"]["PersonalizedDMG"]["Info"]["Path"]
     trust = restore / ident["Manifest"]["LoadableTrustCache"]["Info"]["Path"]
     async with PersonalizedImageMounter(lockdown=rsd) as mounter:
