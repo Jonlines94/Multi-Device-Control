@@ -41,4 +41,4 @@ jobs:
           export PYTHONFAULTHANDLER=1
           echo "===== frozen selftest"; "$B" --selftest st.txt; echo "exit code $?"; cat st.txt
           echo "===== frozen bench"; "$B" bench; echo "exit code $?"
-          echo "===== frozen bench vt only"; ATV_BRIDGE_DECODER=vt "$B" bench --width 640; echo "exit code $?"
+          echo "===== probe plan"; "$B" probe-decoder vt; echo "exit $?"; "$B" probe-decoder vt-full; echo "exit $?"

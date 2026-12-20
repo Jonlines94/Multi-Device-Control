@@ -39,7 +39,7 @@ from typing import Any, Optional
 import atvlink as L
 import fastdecode
 
-BRIDGE_VERSION = "1.3.0"
+BRIDGE_VERSION = "1.3.1"
 _out_lock = threading.Lock()
 
 
@@ -208,6 +208,65 @@ async def snap(host: str, record: str, ddi: str, interval: float, width: int, st
         await close_tunnel(tunnel)
 
 
+# ------------------------------------------------------------------------------------------------ decoder probe
+def _self_cmd() -> list:
+    """How to start this program again (frozen helper or `python bridge.py`)."""
+    if getattr(sys, "frozen", False):
+        return [sys.executable]
+    return [sys.executable, str(Path(__file__).resolve())]
+
+
+def _clip() -> bytes:
+    here = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))
+    return (here / "bench" / "sample_4k.hevc").read_bytes()
+
+
+def probe_cmd(argv: list) -> int:
+    """Decode the test clip with one decoder mode in THIS process; prints 'probe ok' when it worked. Run in a child
+    process by vt_plan(): a native crash there cannot take the real stream down."""
+    mode = argv[0] if argv else "vt"
+    r = fastdecode.bench(_clip(), 640, 6, [mode])[0]
+    print(json.dumps(r))
+    ok = "error" not in r and r.get("decoded", 0) >= 100
+    print("probe ok" if ok else "probe failed")
+    return 0 if ok else 1
+
+
+def vt_plan() -> str:
+    """Mac only: which VideoToolbox mode is safe here - 'scaled' (GPU decode + GPU scaling), 'full' (GPU decode,
+    scaled in software) or 'none'. Each mode is tried once in a child process and the answer is remembered per
+    bridge version and macOS version. Virtual Macs without the GPU scaler crash in 'scaled'; real Macs pass."""
+    if sys.platform != "darwin":
+        return "none"
+    import platform
+    key = f"{BRIDGE_VERSION}|{platform.mac_ver()[0]}|{platform.machine()}"
+    cache = L.address_book_path().with_name("atv_bridge_decoder.json")
+    try:
+        saved = json.loads(cache.read_text(encoding="utf-8"))
+        if saved.get("key") == key and saved.get("plan") in ("scaled", "full", "none"):
+            return saved["plan"]
+    except (OSError, ValueError):
+        pass
+    import subprocess
+    plan = "none"
+    for mode, kind in (("scaled", "vt"), ("full", "vt-full")):
+        try:
+            p = subprocess.run([*_self_cmd(), "probe-decoder", kind], capture_output=True, text=True, timeout=90,
+                               check=False)
+            logging.info("decoder probe %s: exit %s %s", kind, p.returncode, (p.stdout or "")[-300:])
+            if p.returncode == 0 and "probe ok" in (p.stdout or ""):
+                plan = mode
+                break
+        except Exception as exc:  # noqa: BLE001
+            logging.warning("decoder probe %s failed: %r", kind, exc)
+    try:
+        cache.write_text(json.dumps({"key": key, "plan": plan}), encoding="utf-8")
+    except OSError:
+        pass
+    _status(f"Video decoder on this Mac: {plan}")
+    return plan
+
+
 # ------------------------------------------------------------------------------------------------ video
 def bgra_to_jpeg(bgra: bytes, w: int, h: int, width: int) -> tuple[bytes, int, int]:
     from PIL import Image
@@ -315,7 +374,8 @@ async def _stream(rsd, fps: float, width: int, stop: threading.Event, first_fram
     server = VncStreamServer(rsd, bind="127.0.0.1", port=_free_port(), audio=False)
     # our decoder: hardware where possible, scaled to `width` on the GPU / in the decoder, newest picture only
     make = fastdecode.factory(width, fps, report=lambda d: emit("decoder", **d),
-                              prefer=os.environ.get("ATV_BRIDGE_DECODER", "auto"))
+                              prefer=os.environ.get("ATV_BRIDGE_DECODER", "auto"),
+                              vt_mode=await asyncio.to_thread(vt_plan) if sys.platform == "darwin" else "none")
     server._transcoder_cls = make
     task = asyncio.create_task(server.serve())
     last_stats = time.perf_counter()
@@ -432,11 +492,19 @@ def selftest(result_file: Optional[str]) -> int:
         request_video_size(None)
         assert sized != plain and len(sized) > len(plain) and mso.build_media_blob_video(123) == plain
         lines += [f"decoder: {dec.__module__}", "sized offer ok"]
-        here = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))
-        clip = (here / "bench" / "sample_4k.hevc").read_bytes()
-        for r in fastdecode.bench(clip, 640, 6, (["vt"] if sys.platform == "darwin" else []) + ["av"]):
-            lines.append("fast decode: " + json.dumps(r))
-            assert "error" in r or r.get("decoded", 0) >= 100, r
+        import subprocess
+        modes = ["vt", "vt-full"] if sys.platform == "darwin" else ["av"]
+        passed = []
+        for m in modes:
+            p = subprocess.run([*_self_cmd(), "probe-decoder", m], capture_output=True, text=True, timeout=120,
+                               check=False)
+            res = next((x for x in (p.stdout or "").splitlines() if x.startswith("{")), f"(exit {p.returncode})")
+            lines.append(f"fast decode {m}: exit {p.returncode} {res}")
+            if p.returncode == 0:
+                passed.append(m)
+        lines.append(f"decoders usable here: {passed or 'none'}")
+        if sys.platform != "darwin":          # build Macs are virtual (no GPU scaler); Windows must decode
+            assert passed, "the fast decoder failed on this build machine"
         lines += [f"bridge {BRIDGE_VERSION}", f"viewer resources: {len(res)}", "jpeg ok", "selftest ok"]
         code = 0
     except Exception:  # noqa: BLE001
@@ -460,12 +528,21 @@ def bench_cmd(argv: list) -> int:
     a = p.parse_args(argv)
     here = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))
     clip = Path(a.clip) if a.clip else here / "bench" / "sample_4k.hevc"
-    data = clip.read_bytes()
-    kinds = ["pmd3"] + (["vt"] if sys.platform == "darwin" else []) + ["av-sw"] + \
-        [f"av-{k}" for k in fastdecode._hw_available()]
+    if not clip.is_file():
+        emit("error", message=f"test clip missing: {clip}")
+        return 1
+    kinds = (["vt", "vt-full"] if sys.platform == "darwin" else ["av-sw"] + [f"av-{k}" for k in fastdecode._hw_available()]) \
+        + ["pmd3"]
     emit("bench_start", clip=str(clip), cpus=os.cpu_count(), platform=sys.platform, hw=fastdecode._hw_available())
-    for r in fastdecode.bench(data, a.width, a.fps, kinds):
-        emit("bench", **r)
+    import subprocess
+    for kind in kinds:            # each in its own process: a decoder that crashes cannot stop the others
+        try:
+            p = subprocess.run([*_self_cmd(), "bench-one", kind, str(a.width), f"{a.fps:g}", str(clip)],
+                               capture_output=True, text=True, timeout=180, check=False)
+            line = next((x for x in reversed((p.stdout or "").splitlines()) if x.startswith("{")), "")
+            emit("bench", **(json.loads(line) if line else {"decoder": kind, "error": f"crashed (exit {p.returncode})"}))
+        except Exception as exc:  # noqa: BLE001
+            emit("bench", decoder=kind, error=repr(exc)[:200])
     return 0
 
 
@@ -475,6 +552,12 @@ def main(argv: Optional[list] = None) -> int:
         return selftest(argv[1] if len(argv) > 1 else None)
     if argv[:1] == ["bench"]:
         return bench_cmd(argv[1:])
+    if argv[:1] == ["bench-one"]:            # bench-one KIND WIDTH FPS CLIP
+        kind, width, fps, clip = argv[1], int(argv[2]), float(argv[3]), argv[4]
+        print(json.dumps(fastdecode.bench(Path(clip).read_bytes(), width, fps, [kind])[0]))
+        return 0
+    if argv[:1] == ["probe-decoder"]:
+        return probe_cmd(argv[1:])
     if argv[:1] == ["--version"]:
         print(BRIDGE_VERSION)
         return 0

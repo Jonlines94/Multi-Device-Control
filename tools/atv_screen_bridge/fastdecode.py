@@ -236,8 +236,10 @@ class VtTranscoder(_Base):
     name = "videotoolbox"
 
     def __init__(self, vps: bytes, sps: bytes, pps: bytes, *, on_frame: Callable[[bytes], None],
-                 on_decode_error: Optional[Callable[[], None]] = None, width: int = 1280, fps: float = 15.0) -> None:
+                 on_decode_error: Optional[Callable[[], None]] = None, width: int = 1280, fps: float = 15.0,
+                 gpu_scale: bool = True) -> None:
         from pymobiledevice3.remote.core_device import vt_jpeg as vt
+        self.gpu_scale = gpu_scale
         if not getattr(vt, "_IS_DARWIN", False):
             raise RuntimeError("VideoToolbox needs macOS")
         self._vt = vt
@@ -251,7 +253,8 @@ class VtTranscoder(_Base):
             raise RuntimeError(f"CMVideoFormatDescriptionCreateFromHEVCParameterSets: OSStatus={st}")
         dims = vt.cm.CMVideoFormatDescriptionGetDimensions(self._fmt)
         self.src_width, self.src_height = int(dims.width), int(dims.height)
-        self.width, self.height = out_size(self.src_width, self.src_height, width)
+        self.width, self.height = out_size(self.src_width, self.src_height, width) if gpu_scale else \
+            (self.src_width, self.src_height)
         self._outputs: "queue.Queue[tuple[int, Any]]" = queue.Queue()
         self._cb = vt.VTDecompressionOutputCallback(self._on_output)
         rec = vt._VTDecompressionOutputCallbackRecord(self._cb, None)
@@ -264,19 +267,22 @@ class VtTranscoder(_Base):
             vt.cf.CFRelease(self._fmt)
             raise RuntimeError(f"VTDecompressionSessionCreate (scaled): OSStatus={st}")
         super().__init__(on_frame, on_decode_error, fps)
-        self.stats.decoder = f"videotoolbox-{self.width}x{self.height}"
+        self.stats.decoder = f"videotoolbox-{self.width}x{self.height}" + ("" if gpu_scale else "-full")
         self._start()
 
     def _dest_attrs(self) -> ctypes.c_void_p:
         vt = self._vt
         cv, cf = vt.cv, vt.cf
-        keys = [vt.kCVPixelBufferPixelFormatTypeKey, ctypes.c_void_p.in_dll(cv, "kCVPixelBufferWidthKey"),
-                ctypes.c_void_p.in_dll(cv, "kCVPixelBufferHeightKey")]
-        vals = [vt._cfnumber_i32(vt.kCVPixelFormatType_32BGRA), vt._cfnumber_i32(self.width),
-                vt._cfnumber_i32(self.height)]
-        k = (ctypes.c_void_p * 3)(*keys)
-        v = (ctypes.c_void_p * 3)(*vals)
-        d = cf.CFDictionaryCreate(None, k, v, 3, vt.kCFTypeDictionaryKeyCallBacks, vt.kCFTypeDictionaryValueCallBacks)
+        keys = [vt.kCVPixelBufferPixelFormatTypeKey]
+        vals = [vt._cfnumber_i32(vt.kCVPixelFormatType_32BGRA)]
+        if self.gpu_scale:                                   # the GPU scaler (missing in virtual Macs: see probe)
+            keys += [ctypes.c_void_p.in_dll(cv, "kCVPixelBufferWidthKey"),
+                     ctypes.c_void_p.in_dll(cv, "kCVPixelBufferHeightKey")]
+            vals += [vt._cfnumber_i32(self.width), vt._cfnumber_i32(self.height)]
+        n = len(keys)
+        k = (ctypes.c_void_p * n)(*keys)
+        v = (ctypes.c_void_p * n)(*vals)
+        d = cf.CFDictionaryCreate(None, k, v, n, vt.kCFTypeDictionaryKeyCallBacks, vt.kCFTypeDictionaryValueCallBacks)
         for x in vals:
             cf.CFRelease(x)
         return ctypes.c_void_p(d)
@@ -356,19 +362,29 @@ class VtTranscoder(_Base):
 
 # --------------------------------------------------------------------------------------------- choice
 def factory(width: int, fps: float, report: Optional[Callable[[Dict[str, Any]], None]] = None,
-            prefer: str = "auto"):
-    """A class-like callable for VncStreamServer._transcoder_cls: picks VideoToolbox on a Mac, libav elsewhere
-    (hardware if possible), and falls back to pymobiledevice3's own decoder if ours cannot start."""
+            prefer: str = "auto", vt_mode: str = "scaled"):
+    """A class-like callable for VncStreamServer._transcoder_cls: VideoToolbox on a Mac (`vt_mode` from the probe:
+    scaled = decode + GPU scaling, full = decode only, none = not usable here), libav elsewhere (hardware if
+    possible). On Windows / Linux pymobiledevice3's own decoder is the last resort; on a Mac it is not used (it is
+    slow there and crashed on Apple Silicon test machines) - failing lets the controller use its browser viewer."""
     made: List[Any] = []
 
     def make(vps: bytes, sps: bytes, pps: bytes, *, on_frame, on_decode_error=None):  # noqa: ANN001
         errors = []
-        kinds = [prefer] if prefer in ("vt", "av") else (["vt", "av"] if sys.platform == "darwin" else ["av"])
+        if prefer in ("vt", "av"):
+            kinds = [prefer]
+        elif sys.platform == "darwin":
+            kinds = ["vt"] if vt_mode != "none" else []
+        else:
+            kinds = ["av"]
         for kind in kinds:
             try:
-                t = (VtTranscoder if kind == "vt" else AvTranscoder)(vps, sps, pps, on_frame=on_frame,
-                                                                     on_decode_error=on_decode_error,
-                                                                     width=width, fps=fps)
+                if kind == "vt":
+                    t = VtTranscoder(vps, sps, pps, on_frame=on_frame, on_decode_error=on_decode_error, width=width,
+                                     fps=fps, gpu_scale=vt_mode != "full")
+                else:
+                    t = AvTranscoder(vps, sps, pps, on_frame=on_frame, on_decode_error=on_decode_error,
+                                     width=width, fps=fps)
                 made.append(t)
                 if report:
                     report({"decoder": t.stats.decoder, "source": f"{t.src_width}x{t.src_height}",
@@ -377,6 +393,10 @@ def factory(width: int, fps: float, report: Optional[Callable[[Dict[str, Any]], 
             except Exception as exc:  # noqa: BLE001
                 errors.append(f"{kind}: {exc!r}")
                 log.warning("fast decoder %s failed: %r", kind, exc)
+        if sys.platform == "darwin":
+            if report:
+                report({"decoder": "none", "errors": errors or ["VideoToolbox is not usable on this Mac"]})
+            raise RuntimeError("NO USABLE VIDEO DECODER ON THIS MAC")
         from pymobiledevice3.remote.core_device import vnc_server
         log.warning("using pymobiledevice3's own decoder (%s)", "; ".join(errors))
         if report:
@@ -455,7 +475,8 @@ def bench(clip: bytes, width: int, fps: float, kinds: List[str]) -> List[Dict[st
                 name = t.stats.decoder + ("" if kind in ("av", "av-sw") or t.hw_type != "software"
                                           else f" ({kind[3:]} not available here)")
             else:
-                t = VtTranscoder(vps, sps, pps, on_frame=got.append, width=width, fps=fps)
+                t = VtTranscoder(vps, sps, pps, on_frame=got.append, width=width, fps=fps,
+                                 gpu_scale=kind != "vt-full")
                 name = t.stats.decoder
         except Exception as exc:  # noqa: BLE001
             results.append({"decoder": kind, "error": repr(exc)[:300]})
