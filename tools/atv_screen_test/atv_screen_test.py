@@ -34,7 +34,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-TOOL_VERSION = "1.4.2"
+TOOL_VERSION = "1.4.3"
 TITLE = "Apple TV Screen Test"
 SCREENSHOT_SECONDS = 20
 N = 5 if sys.platform == "darwin" else 4      # number of steps shown
@@ -936,6 +936,14 @@ async def video_test(rsd) -> None:
         return
 
     from pymobiledevice3.remote.core_device.screen_stream import ScreenStreamServer
+
+    # The stream server installs Ctrl+C handlers, which only the main thread may do; the test runs on a worker
+    # thread (the window owns the main thread), so tell it signals are not available here.
+    loop = asyncio.get_running_loop()
+
+    def _no_signals(*_a: Any, **_k: Any) -> None:
+        raise NotImplementedError
+    loop.add_signal_handler = _no_signals  # type: ignore[method-assign]
 
     port = free_port()
     server = ScreenStreamServer(rsd, bind="127.0.0.1", http_port=port, audio_default_on=False)
