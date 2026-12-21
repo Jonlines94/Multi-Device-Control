@@ -377,9 +377,9 @@ function populated(t, s, d) {
       statusDot(st),
       app ? h('div', { class: 'wnp-app', text: app }) : null,
       h('div', { class: 'wnp-msg', text: hasPicture(d.id) ? 'WAITING FOR SOURCE' : 'SCREEN PREVIEW NOT AVAILABLE' }),
-      // 0.26.0: say how to get a picture (Apple TV: pair it for screen view; Google TV: an encoder stream)
-      !hasPicture(d.id) && !W.mode && !W.edit ? h('a', { class: 'wnp-setup', href: `#/screenlab${d.provider === 'ANDROID_TV' ? `/${d.id}` : ''}`,
-        onclick: (e) => e.stopPropagation(), text: d.provider === 'ANDROID_TV' ? 'Add an encoder stream' : 'Pair for screen view' }) : null)),
+      // 0.26.0 / 0.27.0: say how to get a picture - pair it for screen view (Apple TV, and Google TV in developer mode)
+      !hasPicture(d.id) && !W.mode && !W.edit ? h('a', { class: 'wnp-setup', href: '#/screenlab',
+        onclick: (e) => e.stopPropagation(), text: 'Pair for screen view' }) : null)),
     h('div', { class: 'wstrip' },
       h('div', { class: 'ws1' }, h('span', { class: `dot ${STATUS_COLOR[st]}` }), h('span', { class: 'ws-name', text: d.room_name, title: d.room_name }), h('span', { class: 'ws-plat', text: d.platform })),
       h('div', { class: 'ws2' }, h('span', { class: 'ws-loc', text: d.location_path || '', title: d.location_path || '' }), app ? h('span', { class: 'ws-app', text: app, title: app }) : null)));

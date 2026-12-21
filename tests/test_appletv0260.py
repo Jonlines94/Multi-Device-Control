@@ -57,4 +57,4 @@ def test_pages_have_the_pairing_list_and_tile_setup_links():
     lab = (JS / "screenlab.js").read_text(encoding="utf-8")
     assert "/atv-bridge/devices" in lab and "Pair all unpaired" in lab and "Stop after this one" in lab
     wall = (JS / "screenwall.js").read_text(encoding="utf-8")
-    assert "Pair for screen view" in wall and "Add an encoder stream" in wall
+    assert "Pair for screen view" in wall

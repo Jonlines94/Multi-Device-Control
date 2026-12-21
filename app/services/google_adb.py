@@ -1,0 +1,478 @@
+"""GOOGLE TV SCREEN VIEW over ADB wireless debugging (0.27.0) - the Google TV counterpart of the Apple TV Screen
+Bridge. OPT-IN PER TV: the engineer turns on Developer options + Wireless debugging on the TV and pairs it here
+once with the 6-digit code the TV shows. Control still goes over Android TV Remote v2; ADB is used ONLY to read the
+screen (screencap for stills, screenrecord -> FFmpeg for live). Nothing is installed on or changed on the TV.
+
+ADB itself is Google's Android SDK Platform-Tools, NOT bundled: on Windows the Screen setup page installs it with
+winget (Google.PlatformTools), on a Mac with Homebrew (android-platform-tools); ATVFC_ADB points at any adb.
+
+Route 1 (simplest, where the TV supports it): USB debugging on -> adb answers on 5555 over the cable; the TV asks
+'Allow USB debugging?' once. Route 2: cabled Google TVs only allow Wireless debugging on Wi-Fi: pair once on Wi-Fi, the controller switches the TV to
+the fixed port 5555 (adb tcpip), which then works over Ethernet until the TV restarts.
+Ports (all TCP, from this computer to the TV): 5555 (fixed, after pairing), the pairing port the TV shows in "Pair device with pairing code"
+(used once), and the wireless-debugging connect port (random; changes when the TV restarts or debugging is turned
+off and on - found again by mDNS where it reaches, else a scan of the TV's high ports, then remembered).
+Protected video (Netflix, Disney+...) is black in a screen capture, as on Apple TV: expected, never worked round.
+"""
+from __future__ import annotations
+
+import asyncio
+import glob
+import json
+import logging
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
+
+from app import config
+from app.services import network_video as nv
+
+log = logging.getLogger("atvfc.google_adb")
+
+SETTINGS_FILE = "google_adb.json"
+WINGET_ID = "Google.PlatformTools"
+BREW_NAME = "android-platform-tools"
+NO_WINDOW = {"creationflags": 0x08000000} if os.name == "nt" else {}
+SCREENRECORD_LIMIT_S = 180            # Android's own limit per screenrecord run: the live view restarts it
+SNAP_INTERVAL_S = 10                  # a still tile's refresh
+SCAN_PORTS = (30000, 65535)           # where Android puts the wireless-debugging connect port
+SKIP_PORTS = {6466, 6467}                # Android TV Remote v2: never ADB
+_lock = threading.Lock()
+
+
+class AdbError(Exception):
+    pass
+
+
+# ------------------------------------------------------------------------------------------ settings --
+def _path() -> Path:
+    return Path(config.DATA_DIR) / SETTINGS_FILE
+
+
+def load() -> Dict[str, Any]:
+    try:
+        d = json.loads(_path().read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save(d: Dict[str, Any]) -> None:
+    p = _path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(d, indent=2), encoding="utf-8")
+    os.replace(tmp, p)
+
+
+def device_pairing(device_id: int) -> Optional[Dict[str, Any]]:
+    return (load().get("devices") or {}).get(str(device_id))
+
+
+def _remember(device_id: int, **fields) -> None:
+    with _lock:
+        d = load()
+        devs = d.setdefault("devices", {})
+        cur = devs.setdefault(str(device_id), {})
+        cur.update({k: v for k, v in fields.items() if v is not None})
+        _save(d)
+
+
+def forget(device_id: int) -> None:
+    with _lock:
+        d = load()
+        old = (d.get("devices") or {}).pop(str(device_id), None)
+        _save(d)
+    if find_adb() and old:
+        for serial in {f"{old.get('host')}:{CLASSIC_PORT}", f"{old.get('tls_host') or old.get('host')}:{old.get('port')}"}:
+            try:
+                run(["disconnect", serial], timeout=5)
+            except AdbError:
+                pass
+
+
+# ------------------------------------------------------------------------------------------- adb -------
+def find_adb() -> Optional[str]:
+    """Google's adb: ATVFC_ADB, next to the app (tools/platform-tools), PATH, then where winget / Homebrew / the
+    Android SDK put it (the app may have been started before winget added it to PATH)."""
+    env = os.environ.get("ATVFC_ADB")
+    if env and os.path.isfile(env):
+        return env
+    exe = "adb.exe" if os.name == "nt" else "adb"
+    here = os.path.dirname(os.path.abspath(__file__))
+    cands = [os.path.normpath(os.path.join(here, "..", "..", "tools", "platform-tools", exe))]
+    if getattr(sys, "frozen", False):
+        cands.append(os.path.join(os.path.dirname(sys.executable), "platform-tools", exe))
+    for c in cands:
+        if os.path.isfile(c):
+            return c
+    w = shutil.which("adb")
+    if w:
+        return w
+    more: List[str] = []
+    if os.name == "nt":
+        la = os.environ.get("LOCALAPPDATA", "")
+        if la:
+            more += [os.path.join(la, "Microsoft", "WinGet", "Links", "adb.exe")]
+            more += glob.glob(os.path.join(la, "Microsoft", "WinGet", "Packages", "Google.PlatformTools*", "platform-tools", "adb.exe"))
+            more += [os.path.join(la, "Android", "Sdk", "platform-tools", "adb.exe")]
+    else:
+        more += ["/opt/homebrew/bin/adb", "/usr/local/bin/adb",
+                 os.path.expanduser("~/Library/Android/sdk/platform-tools/adb"), os.path.expanduser("~/Android/Sdk/platform-tools/adb")]
+    for c in more:
+        if os.path.isfile(c):
+            return c
+    return None
+
+
+def adb_status() -> Dict[str, Any]:
+    p = find_adb()
+    out: Dict[str, Any] = {"available": bool(p), "path": p, "version": None,
+                           "install": "winget" if os.name == "nt" else ("brew" if sys.platform == "darwin" else "manual")}
+    if p:
+        try:
+            r = run(["version"], timeout=8)
+            m = re.search(r"version\s+([\d.]+)", r.stdout)
+            out["version"] = m.group(1) if m else None
+        except AdbError:
+            pass
+    return out
+
+
+def run(args: List[str], timeout: float = 20, binary: bool = False) -> subprocess.CompletedProcess:
+    adb = find_adb()
+    if not adb:
+        raise AdbError("ADB IS NOT INSTALLED ON THIS COMPUTER - INSTALL IT FROM SCREEN SETUP (GOOGLE TV SCREEN VIEW)")
+    env = dict(os.environ, ADB_MDNS_AUTO_CONNECT="0")      # we connect on purpose; no duplicate auto connections
+    try:
+        return subprocess.run([adb, *args], capture_output=True, timeout=timeout, text=not binary, check=False,
+                              stdin=subprocess.DEVNULL, env=env, **NO_WINDOW)
+    except subprocess.TimeoutExpired:
+        raise AdbError(f"ADB {args[0].upper()} TIMED OUT") from None
+    except OSError as exc:
+        raise AdbError(f"ADB COULD NOT START: {exc}") from None
+
+
+def install_adb() -> Dict[str, Any]:
+    """Install Google's Platform-Tools (Windows: winget; Mac: Homebrew). Returns {ok, message}."""
+    if find_adb():
+        return {"ok": True, "message": "ADB IS ALREADY INSTALLED"}
+    if os.name == "nt":
+        cmd = ["winget", "install", "-e", "--id", WINGET_ID, "--accept-source-agreements", "--accept-package-agreements",
+               "--disable-interactivity"]
+    elif sys.platform == "darwin":
+        brew = shutil.which("brew") or next((b for b in ("/opt/homebrew/bin/brew", "/usr/local/bin/brew") if os.path.isfile(b)), None)
+        if not brew:
+            return {"ok": False, "message": "HOMEBREW IS NOT INSTALLED - INSTALL ADB WITH: brew install android-platform-tools"}
+        cmd = [brew, "install", BREW_NAME]
+    else:
+        return {"ok": False, "message": "INSTALL ADB WITH YOUR PACKAGE MANAGER (android-tools-adb / android-platform-tools)"}
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=600, stdin=subprocess.DEVNULL, **NO_WINDOW)
+    except FileNotFoundError:
+        return {"ok": False, "message": "WINGET IS NOT AVAILABLE - INSTALL 'APP INSTALLER' FROM THE MICROSOFT STORE, OR RUN: winget install -e --id Google.PlatformTools"}
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "message": "THE INSTALL TOOK MORE THAN 10 MINUTES - TRY AGAIN"}
+    if find_adb():
+        return {"ok": True, "message": "ADB INSTALLED"}
+    tail = ((r.stdout or "") + (r.stderr or "")).strip().splitlines()[-1:] or ["NO OUTPUT"]
+    return {"ok": False, "message": f"THE INSTALL DID NOT FINISH: {tail[0][:160]}"}
+
+
+# ------------------------------------------------------------------------------------- pair / connect --
+def _host(device: Dict[str, Any]) -> str:
+    h = (device.get("ip") or "").strip()
+    if not h:
+        raise AdbError("THIS GOOGLE TV HAS NO IP ADDRESS")
+    return h
+
+
+CLASSIC_PORT = 5555
+
+
+def pair(device: Dict[str, Any], pair_port: int, code: str, connect_port: Optional[int] = None,
+         wifi_ip: Optional[str] = None) -> Dict[str, Any]:
+    """`adb pair ip:port code` (the IP, port and code the TV shows under Wireless debugging > Pair device with pairing
+    code). A cabled Google TV only allows Wireless debugging on Wi-Fi, so it is paired while on Wi-Fi (`wifi_ip` =
+    the address the TV shows there); the controller then switches it to the fixed port 5555 (`adb tcpip 5555`), which
+    keeps working over the cable until the TV restarts."""
+    eth = _host(device)
+    host = (wifi_ip or "").strip() or eth
+    code = re.sub(r"\s+", "", str(code or ""))
+    if not re.fullmatch(r"\d{6}", code):
+        raise AdbError("THE PAIRING CODE IS THE 6 DIGITS THE TV SHOWS")
+    if not 1 <= int(pair_port) <= 65535:
+        raise AdbError("THE PAIRING PORT IS THE NUMBER AFTER THE COLON UNDER THE CODE ON THE TV")
+    r = run(["pair", f"{host}:{int(pair_port)}", code], timeout=30)
+    text = (r.stdout or "") + (r.stderr or "")
+    if "Successfully paired" not in text:
+        low = text.lower()
+        if "wrong password" in low or "failed to pair" in low or "protocol fault" in low:
+            raise AdbError("THE TV REFUSED THE CODE - OPEN 'PAIR DEVICE WITH PAIRING CODE' AGAIN AND TYPE THE NEW CODE AND PORT")
+        if "connection refused" in low or "unable to connect" in low or "no route" in low:
+            raise AdbError("NOTHING ANSWERED ON THAT PAIRING PORT - KEEP THE PAIRING CODE SCREEN OPEN ON THE TV AND CHECK THE IP AND PORT")
+        raise AdbError(f"PAIRING FAILED: {text.strip().splitlines()[-1][:140] if text.strip() else 'NO ANSWER'}")
+    _remember(int(device["id"]), host=eth, wifi_ip=(wifi_ip or None), paired_at=time.strftime("%Y-%m-%dT%H:%M:%S"),
+              name=device.get("room_name"))
+    serial = connect(device, connect_port)
+    return {"ok": True, "serial": serial, "fixed_port": serial.endswith(f":{CLASSIC_PORT}")}
+
+
+def to_fixed_port(serial: str) -> bool:
+    """`adb tcpip 5555` through a connected (paired) Wireless-debugging session. True when adbd agreed."""
+    try:
+        r = run(["-s", serial, "tcpip", str(CLASSIC_PORT)], timeout=12)
+    except AdbError:
+        return False
+    return "restarting in tcp mode" in ((r.stdout or "") + (r.stderr or "")).lower()
+
+
+class NeedsApproval(AdbError):
+    """The TV answered on 5555 but this computer is not allowed yet ("Allow USB debugging?" on the TV)."""
+
+
+def _try_connect(host: str, port: int) -> bool:
+    try:
+        r = run(["connect", f"{host}:{port}"], timeout=8)
+    except AdbError:
+        return False
+    out = ((r.stdout or "") + (r.stderr or "")).lower()
+    if "connected to" not in out:
+        if "authenticate" in out or "unauthorized" in out:
+            raise NeedsApproval(APPROVE)
+        return False
+    for _ in range(3):
+        try:
+            s = run(["-s", f"{host}:{port}", "get-state"], timeout=6)
+        except AdbError:
+            return False
+        text = ((s.stdout or "") + (s.stderr or "")).lower()
+        if (s.stdout or "").strip() == "device":
+            return True
+        if "unauthorized" in text or "authoriz" in text:
+            if port == CLASSIC_PORT:
+                raise NeedsApproval(APPROVE)
+            return False
+        time.sleep(1.0)
+    return False
+
+
+APPROVE = ("THE TV IS ASKING 'ALLOW USB DEBUGGING?' - TICK 'ALWAYS ALLOW FROM THIS COMPUTER', PRESS OK, THEN PRESS CONNECT AGAIN")
+
+
+def mdns_ports(host: str) -> List[int]:
+    """Connect ports the TV announces over mDNS (_adb-tls-connect._tcp) - only on its own subnet."""
+    try:
+        r = run(["mdns", "services"], timeout=8)
+    except AdbError:
+        return []
+    ports = []
+    for line in (r.stdout or "").splitlines():
+        if "_adb-tls-connect" in line:
+            m = re.search(re.escape(host) + r":(\d+)", line)
+            if m:
+                ports.append(int(m.group(1)))
+    return ports
+
+
+async def _scan(host: str, lo: int, hi: int, concurrency: int = 800, timeout: float = 0.6) -> List[int]:
+    sem = asyncio.Semaphore(concurrency)
+    found: List[int] = []
+
+    async def one(p: int) -> None:
+        async with sem:
+            try:
+                _r, w = await asyncio.wait_for(asyncio.open_connection(host, p), timeout)
+                found.append(p)
+                w.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+    await asyncio.gather(*(one(p) for p in range(lo, hi + 1) if p not in SKIP_PORTS))
+    return sorted(found)
+
+
+def scan_ports(host: str) -> List[int]:
+    return asyncio.run(_scan(host, *SCAN_PORTS))
+
+
+def connect(device: Dict[str, Any], port: Optional[int] = None) -> str:
+    """Connected serial "host:port". Order: the fixed port 5555 on the TV's (cable) address; then a Wireless-debugging
+    port (given, remembered, mDNS, or a scan of the TV's high ports on its cable and Wi-Fi addresses). A
+    Wireless-debugging connection is switched to 5555 at once, so the next connection works over the cable."""
+    host = _host(device)
+    did = int(device["id"])
+    rec = device_pairing(did) or {}
+    now = lambda: time.strftime("%Y-%m-%dT%H:%M:%S")   # noqa: E731
+    if _try_connect(host, CLASSIC_PORT):                # USB debugging on (or after adb tcpip 5555): over the cable
+        _remember(did, host=host, fixed_port=True, connected_at=now(), paired_at=rec.get("paired_at") or now(),
+                  name=device.get("room_name"))
+        return f"{host}:{CLASSIC_PORT}"
+    if not rec.get("paired_at") and not port:        # never paired: only the USB debugging route applies
+        raise AdbError("NOTHING ANSWERED ON PORT 5555 - TURN ON USB DEBUGGING IN DEVELOPER OPTIONS (OR PAIR WITH WIRELESS DEBUGGING ON WI-FI)")
+    addrs = [a for a in dict.fromkeys([host, rec.get("wifi_ip")]) if a]
+    tried = set()
+
+    def tls(a: str, p: int) -> Optional[str]:
+        if (a, p) in tried or not _try_connect(a, p):
+            tried.add((a, p))
+            return None
+        _remember(did, port=p, tls_host=a, host=host, connected_at=now())
+        serial = f"{a}:{p}"
+        if to_fixed_port(serial):
+            time.sleep(1.5)                                    # adbd restarts on 5555
+            for a2 in addrs:
+                if _try_connect(a2, CLASSIC_PORT):
+                    _remember(did, fixed_port=True, connected_at=now())
+                    return f"{a2}:{CLASSIC_PORT}"
+        return serial
+
+    for a in addrs:
+        for p in [port, rec.get("port") if rec.get("tls_host", host) == a else None, *mdns_ports(a)]:
+            if p:
+                got = tls(a, int(p))
+                if got:
+                    return got
+    for a in addrs:
+        for p in scan_ports(a):
+            got = tls(a, p)
+            if got:
+                return got
+    if not rec.get("paired_at"):
+        raise AdbError("NOTHING ANSWERED ON PORT 5555 - TURN ON USB DEBUGGING IN DEVELOPER OPTIONS (OR PAIR WITH WIRELESS DEBUGGING ON WI-FI)")
+    raise AdbError("THE TV DID NOT ACCEPT AN ADB CONNECTION - AFTER A RESTART THE FIXED PORT CLOSES: TURN WIRELESS DEBUGGING "
+                   "BACK ON (THE TV MUST BE ON WI-FI FOR THAT), OR INSTALL THE KEEP-ALIVE HELPER")
+
+
+def ready(device: Dict[str, Any]) -> Tuple[bool, str]:
+    """Can this Google TV show its screen? (Cheap: no network traffic.)"""
+    if (device.get("provider") or "") != "ANDROID_TV":
+        return False, "NOT A GOOGLE TV"
+    if not find_adb():
+        return False, "ADB IS NOT INSTALLED - SCREEN SETUP > GOOGLE TV SCREEN VIEW > INSTALL ADB"
+    if not (device_pairing(int(device["id"])) or {}).get("paired_at"):
+        return False, "PAIR THIS GOOGLE TV FOR SCREEN VIEW (SCREEN SETUP)"
+    if not nv.find_ffmpeg():
+        return False, "FFMPEG IS NOT INSTALLED (NEEDED TO SHOW THE GOOGLE TV PICTURE)"
+    return True, ""
+
+
+def serial_for(device: Dict[str, Any]) -> str:
+    """Connected serial, reconnecting when the remembered one has gone."""
+    if not find_adb():
+        raise AdbError("ADB IS NOT INSTALLED ON THIS COMPUTER - INSTALL IT FROM SCREEN SETUP (GOOGLE TV SCREEN VIEW)")
+    rec = device_pairing(int(device["id"])) or {}
+    cands = [f"{_host(device)}:{CLASSIC_PORT}"] if rec.get("fixed_port") else []
+    if rec.get("port"):
+        cands.append(f"{rec.get('tls_host') or _host(device)}:{rec['port']}")
+    for s in cands:
+        try:
+            st = run(["-s", s, "get-state"], timeout=6)
+            if (st.stdout or "").strip() == "device":
+                return s
+        except AdbError:
+            pass
+    return connect(device)
+
+
+# --------------------------------------------------------------------------------------- pictures -----
+def _to_jpeg(png: bytes, width: int) -> bytes:
+    """PNG from screencap -> a JPEG of `width` (FFmpeg; the same tool the live picture needs)."""
+    ff = nv.find_ffmpeg()
+    if not ff:
+        return png
+    try:
+        r = subprocess.run([ff, "-hide_banner", "-loglevel", "error", "-f", "png_pipe", "-i", "-",
+                            "-vf", f"scale={int(width)}:-2", "-frames:v", "1", "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "5", "-"],
+                           input=png, capture_output=True, timeout=20, check=False, **NO_WINDOW)
+        return r.stdout if r.stdout[:2] == nv.SOI else png
+    except (OSError, subprocess.TimeoutExpired):
+        return png
+
+
+def snap(device: Dict[str, Any], width: int = 640) -> bytes:
+    serial = serial_for(device)
+    r = run(["-s", serial, "exec-out", "screencap", "-p"], timeout=20, binary=True)
+    data = r.stdout or b""
+    if not data.startswith(b"\x89PNG"):
+        raise AdbError("THE TV ANSWERED BUT SENT NO PICTURE (SCREENCAP)")
+    return _to_jpeg(data, width)
+
+
+def live_commands(adb: str, ff: str, serial: str, fps: float, width: int, rec_size: Tuple[int, int], bitrate: int) -> Tuple[List[str], List[str]]:
+    """screenrecord streams raw H.264 to stdout; FFmpeg turns it into JPEGs at `fps` and `width`.
+    Frames arrive only when the picture changes, so FFmpeg stamps them with the wall clock."""
+    rec = [adb, "-s", serial, "exec-out", "screenrecord", "--output-format=h264", f"--size={rec_size[0]}x{rec_size[1]}",
+           f"--bit-rate={int(bitrate)}", f"--time-limit={SCREENRECORD_LIMIT_S}", "-"]
+    dec = [ff, "-hide_banner", "-loglevel", "error", "-fflags", "+discardcorrupt", "-flags", "low_delay",
+           "-use_wallclock_as_timestamps", "1", "-probesize", "32768", "-analyzeduration", "0", "-f", "h264", "-i", "-",
+           "-an", "-vf", f"fps={fps:g},scale={int(width)}:-2", "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "6", "-"]
+    return rec, dec
+
+
+def iter_live(device: Dict[str, Any], fps: float, width: int, stop: threading.Event,
+              keep: Callable[[], bool] = lambda: True, expanded: bool = False,
+              on_restart: Optional[Callable[[int], None]] = None) -> Iterator[bytes]:
+    """Live JPEG frames until `stop` / not keep(). screenrecord ends every SCREENRECORD_LIMIT_S: started again."""
+    adb, ff = find_adb(), nv.find_ffmpeg()
+    if not adb:
+        raise AdbError("ADB IS NOT INSTALLED ON THIS COMPUTER")
+    if not ff:
+        raise AdbError("FFMPEG IS NOT INSTALLED (NEEDED TO SHOW THE GOOGLE TV PICTURE)")
+    serial = serial_for(device)
+    size, bitrate = ((1920, 1080), 8_000_000) if expanded else ((1280, 720), 2_000_000)
+    runs, frames_total = 0, 0
+    while not stop.is_set() and keep():
+        runs += 1
+        if on_restart and runs > 1:
+            on_restart(runs)
+        rec_cmd, dec_cmd = live_commands(adb, ff, serial, fps, width, size, bitrate)
+        env = dict(os.environ, ADB_MDNS_AUTO_CONNECT="0")
+        rec = subprocess.Popen(rec_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, env=env, **NO_WINDOW)
+        dec = subprocess.Popen(dec_cmd, stdin=rec.stdout, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **NO_WINDOW)
+        rec.stdout.close()          # the decoder owns the pipe now
+        rec_err: list = []
+        threading.Thread(target=lambda: rec_err.append(rec.stderr.read(2000)), daemon=True).start()
+        buf, got = bytearray(), 0
+        t0 = time.monotonic()
+        try:
+            while not stop.is_set() and keep():
+                chunk = dec.stdout.read1(65536) if hasattr(dec.stdout, "read1") else dec.stdout.read(65536)
+                if not chunk:
+                    break
+                buf += chunk
+                while True:
+                    s = buf.find(nv.SOI)
+                    e = buf.find(nv.EOI, s + 2) if s >= 0 else -1
+                    if s < 0 or e < 0:
+                        break
+                    got += 1
+                    frames_total += 1
+                    yield bytes(buf[s:e + 2])
+                    del buf[:e + 2]
+        finally:
+            for p in (rec, dec):
+                if p.poll() is None:
+                    p.kill()
+                try:
+                    p.wait(timeout=3)
+                except Exception:  # noqa: BLE001
+                    pass
+        if stop.is_set() or not keep():
+            return
+        if got == 0:
+            why = (rec_err[0].decode("utf-8", "replace") if rec_err and rec_err[0] else "").strip()
+            if frames_total == 0 or time.monotonic() - t0 < 5:
+                low = why.lower()
+                if "not found" in low or "offline" in low or "unauthorized" in low:
+                    raise AdbError("THE TV DROPPED THE ADB CONNECTION - CHECK WIRELESS DEBUGGING IS ON")
+                raise AdbError(f"THE TV DID NOT SEND A LIVE PICTURE{(' (' + why.splitlines()[-1][:100] + ')') if why else ''}")
+        # a normal end (Android's 3 minute limit): go round again (never faster than once a second)
+        if stop.wait(max(0.0, 1.0 - (time.monotonic() - t0))):
+            return

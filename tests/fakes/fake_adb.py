@@ -1,0 +1,66 @@
+#!/usr/bin/env python3
+"""A stand-in for Google's adb (0.27.0 tests). State in $FAKE_ADB_STATE (JSON):
+   code: the 6-digit pairing code; tls: {"ip:port": true} wireless-debugging endpoints; classic: [ips with 5555 open];
+   paired: bool; log: commands seen; tcpip_ok: bool."""
+import json, os, subprocess, sys
+
+S = os.environ["FAKE_ADB_STATE"]
+st = json.load(open(S))
+a = sys.argv[1:]
+st.setdefault("log", []).append(" ".join(a))
+serial = None
+if a[:1] == ["-s"]:
+    serial, a = a[1], a[2:]
+
+
+def save():
+    json.dump(st, open(S, "w"))
+
+
+def reachable(t):
+    ip, port = t.rsplit(":", 1)
+    return (port == "5555" and ip in st.get("classic", [])) or st.get("tls", {}).get(t)
+
+
+cmd = a[0] if a else ""
+if cmd == "version":
+    print("Android Debug Bridge version 1.0.41\nVersion 37.0.0-fake")
+elif cmd == "pair":
+    if a[2] == st.get("code"):
+        st["paired"] = True
+        print(f"Successfully paired to {a[1]} [guid=adb-FAKE]")
+    else:
+        print("Failed: Unable to start pairing client.\nerror: protocol fault (couldn't read status message): Success")
+elif cmd == "connect":
+    if st.get("paired") and reachable(a[1]):
+        st.setdefault("connected", []).append(a[1])
+        print(f"connected to {a[1]}")
+    else:
+        print(f"failed to connect to {a[1]}")
+elif cmd == "get-state":
+    if serial in st.get("connected", []) and reachable(serial):
+        print("device")
+    else:
+        print("error: device not found", file=sys.stderr); save(); sys.exit(1)
+elif cmd == "tcpip":
+    if st.get("tcpip_ok", True) and serial in st.get("connected", []):
+        ip = serial.rsplit(":", 1)[0]
+        st.setdefault("classic", []).append(st.get("eth_ip", ip))
+        print("restarting in TCP mode port: 5555")
+    else:
+        print("error: closed")
+elif cmd == "mdns":
+    print("List of discovered mdns services")
+elif cmd == "disconnect":
+    print("disconnected")
+elif cmd == "exec-out" and a[1] == "screencap":
+    save()
+    sys.stdout.buffer.write(open(os.environ["FAKE_ADB_PNG"], "rb").read()); sys.exit(0)
+elif cmd == "exec-out" and a[1] == "screenrecord":
+    save()
+    ff = os.environ["FAKE_ADB_FFMPEG"]
+    subprocess.run([ff, "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=640x360:rate=10",
+                    "-t", os.environ.get("FAKE_ADB_SECONDS", "2"), "-c:v", "libx264", "-preset", "ultrafast",
+                    "-tune", "zerolatency", "-f", "h264", "-"], stdout=sys.stdout.buffer)
+    sys.exit(0)
+save()

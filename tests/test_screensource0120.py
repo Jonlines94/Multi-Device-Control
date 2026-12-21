@@ -132,7 +132,7 @@ def test_default_is_auto_and_native_sources_are_honest(env):
     r = env.client.get(f"{S}/{a['id']}").json()
     assert r["source"]["mode"] == "AUTO" and r["capabilities"]["mode"] == "METADATA_ONLY"
     assert "NOT PROVEN" in r["capabilities"]["reason"]
-    assert r["modes"] == ["AUTO", "APPLE_LIVE", "APPLE_NATIVE", "MAC_AIRPLAY", "GOOGLE_NATIVE", "NETWORK_VIDEO", "EXTERNAL_AV", "NONE"]
+    assert r["modes"] == ["AUTO", "APPLE_LIVE", "APPLE_NATIVE", "MAC_AIRPLAY", "GOOGLE_ADB", "GOOGLE_NATIVE", "NETWORK_VIDEO", "EXTERNAL_AV", "NONE"]
     assert env.client.put(f"{S}/{a['id']}", json={"mode": "NONE"}).status_code == 200
     assert env.client.get(f"{S}/{a['id']}").json()["capabilities"]["reason"] == "SCREEN SOURCE: NONE"
     # Apple native is opt-in and says what it needs; it never claims a picture it cannot deliver
@@ -332,10 +332,11 @@ def test_lab_methods_per_platform_and_honest_probes(env, monkeypatch):
     assert v2["status"] == "NOT_SUPPORTED" and not v2["first_frame"]
     ports = env.client.post("/api/screen-lab/run", json={"device_id": gid, "method": "google.ports"}).json()["result"]
     assert ports["status"] == "INFO" and any(p["port"] == 6466 for p in ports["services"])
-    monkeypatch.setattr(shutil, "which", lambda n: None)
+    from app.services import google_adb
+    monkeypatch.setattr(google_adb, "find_adb", lambda: None)
     adb = env.client.post("/api/screen-lab/run", json={"device_id": gid, "method": "google.adb"}).json()["result"]
-    assert adb["status"] == "FAIL" and adb["rank"] == "D" and "ADB IS NOT INSTALLED" in adb["detail"]
-    # Google native: nothing proven, says so - and ADB / Developer Mode are never used by the wall
+    assert adb["status"] == "FAIL" and adb["rank"] == "B" and "ADB IS NOT INSTALLED" in adb["detail"]
+    # Google native: nothing proven, says so (ADB is only used for a TV paired for screen view)
     env.client.put(f"{S}/{gid}", json={"mode": "GOOGLE_NATIVE"})
     c = env.client.get(f"{S}/{gid}").json()["capabilities"]
     assert c["mode"] == "UNAVAILABLE" and "NO GOOGLE TV NATIVE SOURCE" in c["reason"]

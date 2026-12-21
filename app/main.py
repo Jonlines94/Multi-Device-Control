@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app import config
 from app.api import (textinput, branding, commissioning as commissioning_api, control, dataio, diagnostics, discovery, finder, fleet,
-                     fleetmgmt, groups, netflix, onboarding, appaccounts, provisioning, recovery as recovery_api, remote, screensources, screenwall, system, updates, atvbridge, applibrary)
+                     fleetmgmt, groups, netflix, onboarding, appaccounts, provisioning, recovery as recovery_api, remote, screensources, screenwall, system, updates, atvbridge, applibrary, googleadb)
 from app.api.deps import ApiError
 from app.database.db import Database, now_iso
 from app.logging_setup import setup_logging
@@ -251,7 +251,7 @@ def create_app(manager: Optional[AppleTVManager] = None, db: Optional[Database] 
                             status_code=422)
 
     for module in (system, branding, fleet, groups, discovery, onboarding, finder, control, remote, netflix, diagnostics, textinput, provisioning,
-                   fleetmgmt, commissioning_api, dataio, recovery_api, screenwall, screensources, appaccounts, updates, atvbridge, applibrary):
+                   fleetmgmt, commissioning_api, dataio, recovery_api, screenwall, screensources, appaccounts, updates, atvbridge, applibrary, googleadb):
         app.include_router(module.router)
     app.include_router(screensources.lab_router)
 

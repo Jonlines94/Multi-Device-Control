@@ -6,7 +6,7 @@ picture matches what is visibly on the physical device (change something on the 
 same rule as the Google TV Text Lab. Test patterns, artwork and metadata never count.
 
 Nothing is recorded to disk except the final JSON report the engineer exports. Frames live in memory (last 24).
-The ADB probe exists ONLY here (rank D, developer configuration); it is never used by the Screen Wall.
+The ADB probe uses the Google TV screen view service (0.27.0, opt-in per TV in Screen setup).
 """
 from __future__ import annotations
 
@@ -53,9 +53,9 @@ METHODS: List[Dict[str, Any]] = [
      "connection": "TLS 6466 / 6467", "pairing": "normal pairing", "permission": "none", "frame": False},
     {"id": "google.ports", "platform": "ANDROID_TV", "label": "Open local service ports", "rank": "-",
      "connection": "TCP", "pairing": "none", "permission": "none", "frame": False},
-    {"id": "google.adb", "platform": "ANDROID_TV", "label": "ADB screencap (lab only)", "rank": "D",
-     "connection": "ADB over network (TLS, wireless debugging)", "pairing": "6-digit ADB pairing code",
-     "permission": "Developer options + Wireless debugging on the TV; adb on this computer", "frame": True},
+    {"id": "google.adb", "platform": "ANDROID_TV", "label": "Google TV screen view (ADB, developer mode)", "rank": "B",
+     "connection": "ADB: pair on Wi-Fi once, then port 5555 over the cable", "pairing": "6-digit Wireless debugging code (Screen setup)",
+     "permission": "Developer options + Wireless debugging on the TV; Google's adb on this computer", "frame": True},
 ]
 
 
@@ -281,20 +281,14 @@ class Lab:
                    ". Cast ports are listed for information only; Cast stays OFF.")
 
     def _google_adb(self, device, res, opts) -> None:
-        adb = shutil.which("adb")
-        if not adb:
-            raise nv.SourceError("ADB IS NOT INSTALLED ON THIS COMPUTER (THIS PROBE IS ENGINEERING-ONLY, RANK D)")
-        port = int(opts.get("adb_port") or 5555)
-        target = f"{device['ip']}:{port}"
+        """0.27.0: uses the Google TV screen view service (pair the TV in Screen setup first)."""
+        from app.services import google_adb as ga
         t0 = time.time()
-        kw = {"creationflags": 0x08000000} if hasattr(subprocess, "CREATE_NO_WINDOW") else {}
-        c = subprocess.run([adb, "connect", target], capture_output=True, timeout=12, **kw)
-        if b"connected" not in c.stdout.lower():
-            raise nv.SourceError("ADB COULD NOT CONNECT - DEVELOPER OPTIONS / WIRELESS DEBUGGING MUST BE ON AND PAIRED")
-        r = subprocess.run([adb, "-s", target, "exec-out", "screencap", "-p"], capture_output=True, timeout=20, **kw)
-        if r.returncode or not r.stdout:
-            raise nv.SourceError("ADB CONNECTED BUT SCREENCAP RETURNED NOTHING")
-        self._set_frame(res, r.stdout, t0)
+        try:
+            png_or_jpg = ga.snap(device, 1280)
+        except ga.AdbError as exc:
+            raise nv.SourceError(str(exc)) from None
+        self._set_frame(res, png_or_jpg, t0)
         res["latency_ms"] = res["first_frame_ms"]
 
     # ---- engineer confirmation / report

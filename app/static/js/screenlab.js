@@ -8,7 +8,7 @@ import { state } from './state.js';
 // what the physical device is showing. Nothing here generates or substitutes a picture.
 const L = { id: null, data: null, runs: [], busy: false, root: null, shown: null, bridge: null, pair: null, pairTimer: null, bench: null };
 
-const MODE_LABEL = { AUTO: 'Auto', APPLE_LIVE: 'Apple TV live (tvOS 27, Screen Bridge)', APPLE_NATIVE: 'Apple native', MAC_AIRPLAY: 'Mac AirPlay (QuickTime method)', GOOGLE_NATIVE: 'Google native', NETWORK_VIDEO: 'Network video', EXTERNAL_AV: 'External AV', NONE: 'None' };
+const MODE_LABEL = { AUTO: 'Auto', APPLE_LIVE: 'Apple TV live (tvOS 27, Screen Bridge)', APPLE_NATIVE: 'Apple native', MAC_AIRPLAY: 'Mac AirPlay (QuickTime method)', GOOGLE_ADB: 'Google TV screen view (ADB)', GOOGLE_NATIVE: 'Google native', NETWORK_VIDEO: 'Network video', EXTERNAL_AV: 'External AV', NONE: 'None' };
 const STATUS_CLASS = { PASS: 'ok', FRAME_RECEIVED: 'info', FAIL: 'bad', FAIL_NOT_MATCHING: 'bad', NOT_SUPPORTED: 'warn', UNAVAILABLE: 'warn', INFO: 'info', NEEDS_SETUP: 'warn' };
 const NETWORK = ['NETWORK_VIDEO', 'EXTERNAL_AV'];
 
@@ -19,6 +19,7 @@ async function load() {
   if (!L.id) {
     L.data = null; L.runs = [];
     try { L.fleet = await api.get('/atv-bridge/devices'); } catch (e) { L.fleet = null; }
+    try { L.gfleet = await api.get('/google-adb/devices'); } catch (e) { L.gfleet = null; }
     return draw();
   }
   try {
@@ -286,8 +287,8 @@ function draw() {
   root.append(h('div', { class: 'lab-sec' }, h('h3', { text: 'Screen setup for one device' }),
     h('div', { class: 'field' }, h('label', { text: 'Device' }), deviceSelect()),
     h('div', { class: 'hint faint', text: L.id ? 'A frame is PASS only when you confirm it matches what the physical device shows. Protected video may be black. That is expected.'
-      : 'Choose a device to set its screen source (for example an encoder stream for a Google TV) and test it. Apple TVs are paired for screen view in the list below.' })));
-  if (!L.id) { if (L.fleet) root.append(fleetBox()); return; }
+      : 'Choose a device to set its screen source (for example an encoder stream for a Google TV) and test it. Apple TVs and Google TVs are paired for screen view in the lists below.' })));
+  if (!L.id) { if (L.fleet) root.append(fleetBox()); if (L.gfleet && L.gfleet.devices.length) root.append(googleBox()); return; }
   if (!L.data) return;
   root.append(h('div', { class: 'lab-grid' }, h('div', {}, sourceForm()), h('div', {}, frameBox())), methodsTable());
 }
@@ -379,6 +380,93 @@ function nextInQueue() {
   if (id == null) { Q.cur = null; Q.sess = null; refreshFleet(); return; }
   startQueuePair(id);
 }
+
+// ------------------------------------------------------- Google TV screen view over ADB (0.27.0) -------------
+// Opt-in per TV. A cabled Google TV only allows Wireless debugging on Wi-Fi, so each one is paired ONCE while on
+// Wi-Fi; the controller then switches it to the fixed port 5555, which keeps working over the cable until the TV
+// restarts. Google TVs that are not paired here stay exactly as before (control only).
+const GSTATE = { READY: ['Ready', 'ok'], NOT_PAIRED: ['Not paired', 'warn'], NOT_READY: ['Not ready', 'warn'] };
+const G = { open: null, shot: {} };
+function googleSteps() {
+  const li = (t) => h('li', { text: t });
+  return h('details', { class: 'gadb-steps' }, h('summary', { text: 'How to set up a Google TV (once per TV)' }),
+    h('p', { text: 'First, on the TV: Settings > System > About. Highlight "Android TV OS build" and press OK 7 times until it says you are a developer.' }),
+    h('p', { class: 'strong', text: 'A. USB debugging (try this first - the cable stays in)' }),
+    h('ol', {},
+      li('Settings > System > Developer options > turn on USB debugging.'),
+      li('Here, press Connect next to the TV.'),
+      li('The TV asks "Allow USB debugging?": tick "Always allow from this computer" and press OK, then press Connect again.')),
+    h('p', { class: 'strong', text: 'B. If A says nothing answered on port 5555: Wireless debugging (Wi-Fi once)' }),
+    h('ol', {},
+      li('Unplug the network cable and make sure the TV is on Wi-Fi (Settings > Network & Internet). Wireless debugging only turns on over Wi-Fi.'),
+      li('Developer options > Wireless debugging: turn it on ("Always allow on this network"), then choose "Pair device with pairing code" and leave that screen open.'),
+      li('Here, press Pair and type the IP address and port shown under the code (e.g. 10.30.0.77 : 37001) and the 6-digit code.'),
+      li('When it says Ready (cable), plug the network cable back in. After a restart or power cut repeat these steps (no new code), then press Connect.')),
+    h('div', { class: 'hint faint', text: 'Protected video (Netflix, Disney+ and similar) shows black. That is expected and is never worked round.' }));
+}
+function googleBox() {
+  const f = L.gfleet, c = f.counts || {};
+  const box = h('div', { class: 'lab-sec atv-fleet gadb' });
+  box.append(h('h3', { text: 'Google TV screen view (developer mode)' }),
+    h('div', { class: 'hint faint', text: `${c.READY || 0} ready · ${c.NOT_PAIRED || 0} not paired · ${c.NOT_READY || 0} not ready. Optional: a Google TV you do not pair here stays control only.` }));
+  if (!f.adb) {
+    const inst = h('button', { class: 'btn primary', type: 'button', text: 'Install ADB' });
+    inst.onclick = () => busy(inst, async () => {
+      toast('Installing Google\u2019s ADB tools - this can take a few minutes', 'info');
+      try { await api.post('/google-adb/install', {}); toast('ADB installed', 'success'); await refreshGoogle(); } catch (e) { toast(e.message, 'error'); }
+    });
+    box.append(h('div', { class: 'lab-status warn' }, h('span', { text: 'This computer needs Google\u2019s ADB tool (Android SDK Platform-Tools) to read Google TV screens. ' }), inst));
+  }
+  box.append(googleSteps());
+  const rows = f.devices.map((d) => {
+    const [word, cls] = GSTATE[d.state] || [d.state, ''];
+    const online = String(d.status).toLowerCase() === 'online';
+    const paired = !!d.paired_at;
+    const btn = (text, fn, extra = {}) => { const b = h('button', { class: 'btn small' + (extra.primary ? ' primary' : ''), type: 'button', text, disabled: !f.adb }); b.onclick = () => busy(b, fn); return b; };
+    const row = h('div', { class: 'atvf-row' + (G.open === d.id ? ' active' : '') },
+      h('span', { class: 'atvf-name', text: d.name, title: d.location || '' }),
+      h('span', { class: 'mono faint', text: d.ip || '-' }),
+      h('span', { class: `dot ${online ? 'green' : 'grey'}`, title: online ? 'Online' : 'Offline' }),
+      h('span', { class: `lab-pill ${cls}`, text: word + (d.fixed_port ? ' (cable)' : ''), title: d.reason || '' }),
+      h('span', { class: 'row', style: 'gap:4px;justify-content:flex-end' },
+        btn('Connect', async () => {
+          try { const r = await api.post(`/google-adb/${d.id}/connect`, {}); toast(r.fixed_port ? 'Connected over the cable (port 5555)' : 'Connected (wireless debugging)', 'success'); await refreshGoogle(); } catch (e) { toast(e.message, 'error'); }
+        }, { primary: !paired }),
+        btn(paired ? 'Pair again' : 'Pair (Wi-Fi)', async () => { G.open = G.open === d.id ? null : d.id; draw(); }),
+        paired ? btn('Test', async () => {
+          try { G.shot[d.id] = (await api.post(`/google-adb/${d.id}/test`, {})).image; draw(); } catch (e) { toast(e.message, 'error'); }
+        }) : null,
+        paired ? btn('Forget', async () => {
+          if (!confirm(`Forget the screen-view pairing for ${d.name}?`)) return;
+          try { await api.del(`/google-adb/${d.id}/pair`); delete G.shot[d.id]; await refreshGoogle(); } catch (e) { toast(e.message, 'error'); }
+        }) : null));
+    if (G.open === d.id) row.append(googlePairArea(d));
+    if (G.shot[d.id]) row.append(h('div', { class: 'atvf-pair' }, h('img', { src: G.shot[d.id], alt: `Screen of ${d.name}`, style: 'max-width:320px;border-radius:6px' }),
+      h('span', { class: 'faint', text: 'Does this match what the TV shows?' })));
+    return row;
+  });
+  box.append(h('div', { class: 'atvf-list' }, ...rows));
+  return box;
+}
+function googlePairArea(d) {
+  const ip = h('input', { type: 'text', placeholder: 'IP on Wi-Fi (e.g. 10.30.0.77)', autocomplete: 'off', value: d.wifi_ip || '', style: 'max-width:170px' });
+  const port = h('input', { type: 'text', inputmode: 'numeric', placeholder: 'Port', autocomplete: 'off', style: 'max-width:80px' });
+  const code = h('input', { type: 'text', inputmode: 'numeric', placeholder: '6-digit code', autocomplete: 'off', style: 'max-width:120px' });
+  const go = h('button', { class: 'btn small primary', type: 'button', text: 'Pair' });
+  go.onclick = () => busy(go, async () => {
+    try {
+      const r = await api.post(`/google-adb/${d.id}/pair`, { wifi_ip: ip.value.trim() || null, pair_port: Number(port.value), code: code.value });
+      toast(r.fixed_port ? 'Paired - plug the network cable back in' : 'Paired (wireless debugging only - it may stop when the cable goes back in)', 'success');
+      G.open = null; await refreshGoogle();
+    } catch (e) { toast(e.message, 'error'); }
+  });
+  // the TV shows "10.30.0.77:37001": pasting that into the IP box fills both
+  ip.oninput = () => { const m = ip.value.match(/^\s*([\d.]+):(\d+)\s*$/); if (m) { ip.value = m[1]; port.value = m[2]; code.focus(); } };
+  code.onkeydown = (e) => { if (e.key === 'Enter') go.click(); };
+  setTimeout(() => ip.focus(), 30);
+  return h('div', { class: 'atvf-pair' }, h('span', { text: 'From "Pair device with pairing code" on the TV:' }), ip, h('span', { text: ':' }), port, code, go);
+}
+async function refreshGoogle() { try { L.gfleet = await api.get('/google-adb/devices'); } catch (e) { /* keep */ } draw(); }
 
 export const screenLabPage = {
   id: 'screenlab', label: 'Screen setup',

@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.27.0 - Google TV screen view (developer mode, opt-in per TV)
+* **Google TVs can show their screen on the wall**, the same way as paired Apple TVs: live while a live place is
+  free (the same live limit), stills otherwise, live at full size in the expanded view. Only Google TVs you set up
+  in **Screen setup > Google TV screen view** change; every other Google TV stays control only, as before.
+* **Two ways to set a TV up (once per TV):**
+  * **A. USB debugging** (cable stays in): turn on Developer options > USB debugging, press **Connect**, allow
+    this computer on the TV once ("Always allow from this computer").
+  * **B. Wireless debugging** for TVs where A finds nothing on port 5555: the TV must be on Wi-Fi for this
+    (Android switches it off on a cable). Pair with the 6-digit code; the controller then switches the TV to the
+    fixed port 5555 so it keeps working once the cable is back in, until the TV restarts.
+* Uses Google's own ADB tool (Android SDK Platform-Tools), not bundled: **Install ADB** on the Screen setup page
+  installs it with winget (Windows) or Homebrew (Mac). Every ADB and FFmpeg process runs with no window.
+* Live picture: Android's screenrecord sends H.264, decoded by FFmpeg. Android stops each recording after
+  3 minutes; it restarts by itself. A still screen repeats its last picture so the tile is not marked stale.
+* **Test** button shows one picture from the TV so you can check it matches. Protected video (Netflix, Disney+...)
+  shows black; that is expected and never worked round. Cast is not used.
+* Wall tiles with no picture now say **Pair for screen view** for Google TVs too. The Screen Capture Lab's ADB
+  probe uses the same pairing.
+
 ## 0.26.0 - Apple TV: live by default once paired, pair them all from one page; easier to find your way
 * **Apple TVs show live on the wall without a per-device setting.** A device whose screen source is Auto (the
   default) now uses Apple TV live as soon as that Apple TV is paired for screen view. Before, every Apple TV had to

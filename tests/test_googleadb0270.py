@@ -1,0 +1,165 @@
+"""0.27.0: Google TV screen view over ADB wireless debugging - pair on Wi-Fi, switch to the fixed port 5555, read
+the screen over the cable; opt-in per TV (unpaired Google TVs stay exactly as before)."""
+import json
+import os
+import shutil
+import sys
+import threading
+from pathlib import Path
+
+import pytest
+
+from app import config
+from app.services import google_adb as ga
+from app.services import network_video as nv
+from app.services import screen_source as ss
+
+pytestmark = pytest.mark.skipif(os.name == "nt", reason="the fake adb is a POSIX script")
+FAKE = Path(__file__).parent / "fakes" / "fake_adb.py"
+ETH, WIFI = "10.20.0.31", "10.30.0.77"
+
+
+@pytest.fixture()
+def adb(tmp_path, monkeypatch):
+    state = tmp_path / "adb.json"
+    st = {"code": "123456", "tls": {f"{WIFI}:41234": True}, "classic": [], "eth_ip": ETH}
+    state.write_text(json.dumps(st))
+    png = tmp_path / "s.png"
+    ff = nv.find_ffmpeg()
+    if not ff:
+        pytest.skip("ffmpeg needed")
+    import subprocess
+    subprocess.run([ff, "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=1280x720", "-frames:v", "1", str(png)], check=True)
+    monkeypatch.setenv("ATVFC_ADB", str(FAKE))
+    monkeypatch.setenv("FAKE_ADB_STATE", str(state))
+    monkeypatch.setenv("FAKE_ADB_PNG", str(png))
+    monkeypatch.setenv("FAKE_ADB_FFMPEG", ff)
+    monkeypatch.setattr(ga, "scan_ports", lambda host: [41234] if host == WIFI else [])
+    monkeypatch.setattr(ga.time, "sleep", lambda s: None)
+    (Path(config.DATA_DIR) / ga.SETTINGS_FILE).unlink(missing_ok=True)
+
+    class A:
+        def get(self):
+            return json.loads(state.read_text())
+
+        def put(self, **kw):
+            d = self.get(); d.update(kw); state.write_text(json.dumps(d))
+    yield A()
+    (Path(config.DATA_DIR) / ga.SETTINGS_FILE).unlink(missing_ok=True)
+
+
+TV = {"id": 41, "provider": "ANDROID_TV", "ip": ETH, "room_name": "CREW GTV1"}
+
+
+def test_finds_adb_and_reports_version(adb):
+    st = ga.adb_status()
+    assert st["available"] and st["version"] == "1.0.41"
+
+
+def test_pair_on_wifi_then_switches_to_port_5555_on_the_cable(adb):
+    res = ga.pair(TV, 37001, "123 456", connect_port=41234, wifi_ip=WIFI)
+    assert res["ok"] and res["fixed_port"] and res["serial"] == f"{ETH}:5555"
+    log = adb.get()["log"]
+    assert f"pair {WIFI}:37001 123456" in log and any(x.endswith("tcpip 5555") for x in log)
+    rec = ga.device_pairing(41)
+    assert rec["fixed_port"] and rec["wifi_ip"] == WIFI and rec["paired_at"]
+    assert ga.ready(TV) == (True, "")
+
+
+def test_wrong_code_is_explained(adb):
+    with pytest.raises(ga.AdbError, match="REFUSED THE CODE"):
+        ga.pair(TV, 37001, "999999", wifi_ip=WIFI)
+    with pytest.raises(ga.AdbError, match="6 DIGITS"):
+        ga.pair(TV, 37001, "12345", wifi_ip=WIFI)
+    assert not ga.device_pairing(41)
+
+
+def test_after_a_restart_the_wireless_port_is_found_and_5555_reopened(adb):
+    ga.pair(TV, 37001, "123456", connect_port=41234, wifi_ip=WIFI)
+    adb.put(classic=[], connected=[])                    # the TV restarted: 5555 closed again
+    serial = ga.connect(TV)                              # scan finds 41234 on the Wi-Fi address, re-runs tcpip
+    assert serial == f"{ETH}:5555"
+
+
+def test_explains_when_nothing_answers(adb):
+    ga.pair(TV, 37001, "123456", connect_port=41234, wifi_ip=WIFI)
+    adb.put(classic=[], connected=[], tls={})           # restarted and wireless debugging off
+    with pytest.raises(ga.AdbError, match="FIXED PORT CLOSES"):
+        ga.connect(TV)
+
+
+def test_still_picture_is_a_jpeg(adb):
+    ga.pair(TV, 37001, "123456", connect_port=41234, wifi_ip=WIFI)
+    jpg = ga.snap(TV, 320)
+    assert jpg[:2] == b"\xff\xd8"
+    w, h, mime = nv.image_size(jpg)
+    assert (w, mime) == (320, "image/jpeg")
+
+
+def test_live_picture_restarts_when_screenrecord_ends(adb, monkeypatch):
+    ga.pair(TV, 37001, "123456", connect_port=41234, wifi_ip=WIFI)
+    monkeypatch.setenv("FAKE_ADB_SECONDS", "1")
+    stop, restarts, frames = threading.Event(), [], []
+    for f in ga.iter_live(TV, 5.0, 320, stop, on_restart=restarts.append):
+        frames.append(f)
+        if restarts and len(frames) > 8:
+            break
+    assert frames[0][:2] == b"\xff\xd8" and restarts, "screenrecord's end must start a new run"
+
+
+def test_live_commands_ask_for_h264_on_stdout_and_hide_windows():
+    rec, dec = ga.live_commands("adb", "ffmpeg", "1.2.3.4:5555", 6, 640, (1280, 720), 2_000_000)
+    assert rec[3:5] == ["exec-out", "screenrecord"] and "--output-format=h264" in rec and rec[-1] == "-"
+    assert "--time-limit=180" in rec and dec[dec.index("-f") + 1] == "h264"
+
+
+def test_auto_uses_screen_view_only_for_paired_google_tvs(adb):
+    assert type(ss.source_for_device(dict(TV))).__name__ != "GoogleAdbScreenSource"
+    ga.pair(TV, 37001, "123456", connect_port=41234, wifi_ip=WIFI)
+    src = ss.source_for_device(dict(TV))
+    assert isinstance(src, ss.GoogleAdbScreenSource)
+    assert src.get_capabilities().live_stream
+    apple = {"id": 9, "provider": "APPLE_TV", "ip": "10.0.0.9", "screen_config": {"mode": "GOOGLE_ADB"}}
+    assert "GOOGLE TV DEVICES ONLY" in ss.source_for_device(apple).get_capabilities().reason
+
+
+def test_without_adb_the_tv_is_told_how_to_fix_it(monkeypatch):
+    monkeypatch.setattr(ga, "find_adb", lambda: None)
+    ok, why = ga.ready(TV)
+    assert not ok and "INSTALL ADB" in why
+
+
+def test_api_lists_google_tvs_and_pairs(env, adb, monkeypatch):
+    from test_android import add_tv
+    d = add_tv(env, ip=ETH)
+    r = env.client.get("/api/google-adb/devices").json()
+    row = next(x for x in r["devices"] if x["id"] == d["id"])
+    assert r["adb"] and row["state"] == "NOT_PAIRED"
+    r = env.client.post(f"/api/google-adb/{d['id']}/pair", json={"pair_port": 37001, "code": "123456", "wifi_ip": WIFI})
+    assert r.status_code == 200, r.text and r.json()["fixed_port"]
+    row = next(x for x in env.client.get("/api/google-adb/devices").json()["devices"] if x["id"] == d["id"])
+    assert row["state"] == "READY" and row["fixed_port"]
+    img = env.client.post(f"/api/google-adb/{d['id']}/test").json()["image"]
+    assert img.startswith("data:image/jpeg;base64,")
+    bad = env.client.post(f"/api/google-adb/{d['id']}/pair", json={"pair_port": 1, "code": "000000"})
+    assert bad.status_code == 409
+    assert env.client.delete(f"/api/google-adb/{d['id']}/pair").json()["removed"]
+
+
+def test_usb_debugging_route_connects_on_5555_with_no_pairing(adb):
+    adb.put(paired=True, classic=[ETH])                  # USB debugging on: adbd already listens on the cable
+    assert ga.connect(TV) == f"{ETH}:5555"
+    assert ga.device_pairing(41)["fixed_port"] and ga.ready(TV)[0]
+
+
+def test_usb_debugging_asks_for_approval_first(adb, monkeypatch):
+    adb.put(classic=[ETH])                               # not yet allowed on the TV
+    monkeypatch.setattr(ga, "_try_connect", lambda h, p: (_ for _ in ()).throw(ga.NeedsApproval(ga.APPROVE)) if p == 5555 else False)
+    with pytest.raises(ga.NeedsApproval, match="ALLOW USB DEBUGGING"):
+        ga.connect(TV)
+
+
+def test_unpaired_tv_without_usb_debugging_does_not_scan(adb, monkeypatch):
+    monkeypatch.setattr(ga, "scan_ports", lambda h: pytest.fail("must not scan an unpaired TV"))
+    with pytest.raises(ga.AdbError, match="TURN ON USB DEBUGGING"):
+        ga.connect(TV)

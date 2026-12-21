@@ -3,6 +3,7 @@
     AUTO          the normal installation: whatever the platform itself can genuinely deliver (today: nothing proven)
     APPLE_NATIVE  Apple TV via the paired RemotePairing / CoreDevice screenshot service (needs external pymobiledevice3)
     MAC_AIRPLAY   Apple TV via the Mac's AirPlay screen source - the QuickTime method (Mac app only, 0.17.0)
+    GOOGLE_ADB    Google TV via ADB wireless debugging (0.27.0, opt-in per TV)
     APPLE_LIVE    Apple TV via the Apple TV Screen Bridge: wall stills + live view (tvOS 27+, proven 0.18.0)
     GOOGLE_NATIVE Google TV native source (none is proven; selecting it just reports that)
     NETWORK_VIDEO a legitimate network preview (HTTP snapshot, MJPEG, RTSP, HLS, SRT)
@@ -19,7 +20,7 @@ from app.database.db import now_iso
 from app.database.fleet_store import StoreError
 from app.services import network_video as nv
 
-MODES = ("AUTO", "APPLE_LIVE", "APPLE_NATIVE", "MAC_AIRPLAY", "GOOGLE_NATIVE", "NETWORK_VIDEO", "EXTERNAL_AV", "NONE")
+MODES = ("AUTO", "APPLE_LIVE", "APPLE_NATIVE", "MAC_AIRPLAY", "GOOGLE_ADB", "GOOGLE_NATIVE", "NETWORK_VIDEO", "EXTERNAL_AV", "NONE")
 NETWORK_MODES = ("NETWORK_VIDEO", "EXTERNAL_AV")
 MIN_FPS, MAX_FPS = 0.2, 10.0
 

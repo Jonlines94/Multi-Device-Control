@@ -457,6 +457,119 @@ class AppleLiveScreenSource(FrameSource):
         return info
 
 
+
+class GoogleAdbScreenSource(FrameSource):
+    """Google TV through ADB wireless debugging (0.27.0, opt-in per TV). TILE: live when a live place is free (the
+    same limit as Apple TV live tiles), else a still every few seconds. EXPANDED: live at full size.
+    screenrecord stops every 3 minutes (Android's limit) and is started again at once."""
+
+    name = "google_adb"
+
+    def __init__(self, device: Dict[str, Any]) -> None:
+        super().__init__(device)
+        self._live = False
+        self._note = ""
+        self._restarts = 0
+        self._tile_stills = False
+        self._frame_times: "collections.deque[float]" = collections.deque(maxlen=200)
+
+    def get_capabilities(self) -> ScreenCapabilities:
+        from app.services import google_adb
+        ok, why = google_adb.ready(self.device)
+        if not ok:
+            mode = SourceMode.METADATA_ONLY if "PAIR" in why else SourceMode.UNAVAILABLE
+            return ScreenCapabilities(mode=mode, source=self.name, reason=why)
+        return ScreenCapabilities(mode=SourceMode.LIVE_STREAM, live_stream=True, snapshot=True, source=self.name,
+                                  reason="GOOGLE TV SCREEN VIEW (ADB)")
+
+    def _publish_live(self, data: bytes) -> None:
+        self._live = True
+        self._last_data, self._last_at = data, time.monotonic()
+        self._frame_times.append(self._last_at)
+        self._publish(data)
+
+    def _keepalive(self, done: threading.Event) -> None:
+        """screenrecord sends nothing while the picture is still: repeat the last frame so the tile is not 'stale'."""
+        while not done.wait(1.0):
+            if self._live and getattr(self, "_last_data", None) and time.monotonic() - self._last_at > 4:
+                self._last_at = time.monotonic()
+                self._publish(self._last_data)
+
+    def _live_frames(self, gen) -> int:
+        done = threading.Event()
+        threading.Thread(target=self._keepalive, args=(done,), daemon=True).start()
+        n = 0
+        try:
+            for data in gen:
+                n += 1
+                self._publish_live(data)
+        finally:
+            done.set()
+        return n
+
+    def measured_fps(self, window: float = 5.0) -> Optional[float]:
+        if not self._live:
+            return None
+        now = time.monotonic()
+        return round(sum(1 for t in self._frame_times if now - t <= window) / window, 1)
+
+    def _restarted(self, n: int) -> None:
+        self._restarts = n - 1
+
+    def _run(self) -> None:
+        from app.services import atv_bridge, google_adb
+        quality = self._quality
+        same = lambda: self._quality is quality   # noqa: E731
+        did = self.device["id"]
+        try:
+            if quality is StreamQuality.EXPANDED:
+                try:
+                    self._live_frames(google_adb.iter_live(self.device, 15.0, 1280, self._stop, same, expanded=True,
+                                                           on_restart=self._restarted))
+                finally:
+                    self._live = False
+            elif not self._tile_stills and atv_bridge.take_live_slot(did):
+                w = atv_bridge.wall_settings()
+                got = 0
+                gen = google_adb.iter_live(self.device, float(w["tile_fps"]), atv_bridge.TILE_WIDTH, self._stop,
+                                           lambda: same() and atv_bridge.keep_live_slot(did), on_restart=self._restarted)
+
+                def counted():
+                    nonlocal got
+                    for data in gen:
+                        got += 1
+                        yield data
+                try:
+                    self._live_frames(counted())
+                except google_adb.AdbError as exc:
+                    if got or "PAIR" in str(exc) or "INSTALLED" in str(exc):
+                        raise
+                    log.warning("google tv live tile failed before its first picture (%s) - stills", exc)
+                    self._tile_stills = True
+                    self._note = "LIVE NOT AVAILABLE - STILLS"
+                finally:
+                    self._live = False
+                    atv_bridge.free_live_slot(did)
+            else:
+                keep = lambda: same() and (self._tile_stills or not atv_bridge.live_slot_free())   # noqa: E731
+                while not self._stop.is_set() and keep():
+                    t0 = time.time()
+                    self._publish(google_adb.snap(self.device, atv_bridge.TILE_WIDTH))
+                    if self._stop.wait(max(0.5, google_adb.SNAP_INTERVAL_S - (time.time() - t0))):
+                        return
+        except google_adb.AdbError as exc:
+            raise nv.SourceError(str(exc)) from exc
+
+    def get_stream_info(self) -> Optional[Dict[str, Any]]:
+        from app.services import google_adb
+        info = super().get_stream_info() or {}
+        info.update(live=self._live, note=self._note, fps_measured=self.measured_fps(), restarts=self._restarts,
+                    tile_live=self._live and self._quality is StreamQuality.TILE,
+                    still_every_s=google_adb.SNAP_INTERVAL_S, stale_after_s=google_adb.SNAP_INTERVAL_S * 3)
+        if self._live:
+            info["state"] = "STREAMING"
+        return info
+
 class MacAirPlayScreenSource(FrameSource):
     """The QuickTime method (0.17.0): the Mac's AirPlay screen source for an Apple TV, through the bundled
     atv-capture helper. Mac app only. Live JPEG frames; protected video arrives black (expected)."""
@@ -555,6 +668,17 @@ def source_for_device(device: Dict[str, Any]) -> BaseScreenSource:
             src.REASON = "APPLE NATIVE IS FOR APPLE TV DEVICES ONLY"
             return src
         return AppleTVScreenSource(device)
+    if mode == "GOOGLE_ADB":
+        if (device.get("provider") or APPLE_TV) != "ANDROID_TV":
+            src = MetadataScreenSource(device)
+            src.REASON = "GOOGLE TV SCREEN VIEW IS FOR GOOGLE TV DEVICES ONLY"
+            return src
+        return GoogleAdbScreenSource(device)
+    if mode == "AUTO" and device.get("provider") == "ANDROID_TV":
+        # 0.27.0: a Google TV paired for screen view (ADB wireless debugging) shows its screen; others unchanged
+        from app.services import google_adb
+        if (google_adb.device_pairing(int(device["id"])) or {}).get("paired_at"):
+            return GoogleAdbScreenSource(device)
     if mode == "AUTO" and (device.get("provider") or APPLE_TV) == APPLE_TV:
         # 0.26.0: AUTO uses the proven Apple TV live route as soon as this Apple TV is paired for screen view
         # (no per-device "Apple TV live" setting needed); until then the wall shows its name card as before
