@@ -55,6 +55,7 @@ elif cmd == "disconnect":
     print("disconnected")
 elif cmd == "push":
     st["pushed"] = a[2]
+    st["on_tv"] = True
     print(f"{a[1]}: 1 file pushed.")
 elif cmd == "forward":
     if a[1] == "--remove":
@@ -68,13 +69,20 @@ elif cmd == "logcat":
 elif cmd == "shell" and a[1:2] == ["getprop"]:
     print({"ro.product.model": "Google TV Streamer", "ro.build.version.release": "14"}.get(a[2], ""))
 elif cmd == "shell" and a[1:2] == ["ls"]:
-    print("-rw-rw-rw- 1 shell shell 90788 2026-12-21 15:20 " + a[-1])
+    if st.get("on_tv"):
+        print("-rw-rw-rw- 1 shell shell 90788 2026-12-21 15:20 " + a[-1])
+    else:
+        print(f"ls: {a[-1]}: No such file or directory"); save(); sys.exit(1)
 elif cmd == "shell" and any("app_process" in x for x in a):
     a = cmd_parts = " ".join(a).split()
     # a stand-in for scrcpy's server: listens where `adb forward` would and streams raw H.264 to the first client
     import socket
     variant = "minimal" if "log_level=info" in a else ("quoted" if "nohup" in a else "args")
     st.setdefault("variants_tried", []).append(variant)
+    if not st.get("on_tv"):
+        save(); print("Aborted"); sys.exit(134)          # app_process with a missing class path file
+    if "cleanup=true" in a:
+        st["on_tv"] = False                             # scrcpy's clean-up removes the file when it ends
     if st.get("scrcpy_fail") or variant in st.get("abort_variants", []):
         save(); print("Aborted"); sys.exit(134)
     scid = next(x.split("=", 1)[1] for x in a if x.startswith("scid="))

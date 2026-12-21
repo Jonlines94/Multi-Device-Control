@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.27.6 - Google TV live view: the real cause of "Aborted" fixed
+* The Live test on the Google TV Streamer showed the fast route works (first picture in under 2 s) and found the
+  cause of the earlier "Aborted": scrcpy's clean-up deleted the server file from the TV when a session ended, and
+  the next start (e.g. tile to big view) ran a file that was no longer there. Clean-up is now off (the file stays
+  in the TV's temporary folder) and the app checks the file is there before every start.
+
 ## 0.27.5 - Google TV live view: works out how to start on each TV
 * On the Google TV Streamer, scrcpy's screen server was stopped by Android as it started ("Aborted"), so the
   slow fallback was used. The app now tries three ways of starting it in turn - separate arguments with the

@@ -301,3 +301,19 @@ def test_live_test_says_works_and_stops_at_the_first_good_method(scrcpy):
     ga.pair(TV, 37001, "123456", connect_port=41234, wifi_ip=WIFI)
     r = ga.live_test(TV)
     assert r["result"].startswith("WORKS (args") and len(r["attempts"]) == 1 and r["attempts"][0]["pictures"] > 5
+
+
+def test_second_session_still_starts_with_the_fast_method(scrcpy):
+    """0.27.4 'Aborted': the server file was gone after the first session (scrcpy's clean-up) but the app thought
+    it was still on the TV. Now: no clean-up, and the file is checked before every start."""
+    ga.pair(TV, 37001, "123456", connect_port=41234, wifi_ip=WIFI)
+    for _ in range(2):
+        stop = threading.Event()
+        next(ga.iter_live_scrcpy(TV, 320, stop, variant="args"))
+        stop.set()
+    assert scrcpy.get()["variants_tried"] == ["args", "args"]
+    scrcpy.put(on_tv=False)                               # someone cleared the TV's temp folder
+    stop = threading.Event()
+    assert next(ga.iter_live_scrcpy(TV, 320, stop, variant="args"))[:2] == b"\xff\xd8"
+    stop.set()
+    assert "cleanup=false" in scrcpy.get()["scrcpy_args"]

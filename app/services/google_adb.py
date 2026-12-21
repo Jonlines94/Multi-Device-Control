@@ -587,7 +587,10 @@ def scrcpy_commands(adb: str, serial: str, version: str, scid: str, max_size: in
     network ADB); "minimal": quoted, scrcpy's defaults for codec / size / rate / bit rate."""
     base = [f"CLASSPATH={SCRCPY_REMOTE}", "app_process", "/", "com.genymobile.scrcpy.Server", version, f"scid={scid}",
             "tunnel_forward=true", "audio=false", "control=false", "raw_stream=true"]
-    tuned = ["log_level=warn", "cleanup=true", "video_codec=h264", f"max_size={int(max_size)}", f"max_fps={int(max_fps)}",
+    # cleanup=false: scrcpy's clean-up DELETES the server file when a session ends, so the next start (tile -> big
+    # view, a restart) ran a missing file and Android aborted it - the 0.27.4 "Aborted". The file simply stays in
+    # the TV's temp folder.
+    tuned = ["log_level=warn", "cleanup=false", "video_codec=h264", f"max_size={int(max_size)}", f"max_fps={int(max_fps)}",
              f"video_bit_rate={int(bitrate)}"]
     if variant == "args":
         return [adb, "-s", serial, "shell", *base, *tuned]
@@ -650,6 +653,13 @@ def iter_live_scrcpy(device: Dict[str, Any], width: int, stop: threading.Event, 
         raise AdbError("SCRCPY SERVER NOT AVAILABLE")
     jar, version = srv
     serial = serial_for(device)
+    if _pushed.get(serial) == version:                    # make sure it is really still there (cheap)
+        try:
+            chk = run(["-s", serial, "shell", "ls", SCRCPY_REMOTE], timeout=8)
+            if "No such file" in ((chk.stdout or "") + (chk.stderr or "")) or chk.returncode != 0:
+                _pushed.pop(serial, None)
+        except AdbError:
+            _pushed.pop(serial, None)
     if _pushed.get(serial) != version:
         r = run(["-s", serial, "push", jar, SCRCPY_REMOTE], timeout=30)
         if r.returncode != 0:
