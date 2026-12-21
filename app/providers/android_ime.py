@@ -102,6 +102,20 @@ class Timeline:
 SINKS: Dict[str, Timeline] = {}
 
 
+
+class Hidden:
+    """Field text held for the keyboard (a Remote v2 edit carries the whole field). Its repr / str never show the
+    content, so it cannot reach a log, a status page or a report by accident."""
+    __slots__ = ("value",)
+
+    def __init__(self, value: str) -> None:
+        self.value = value
+
+    def __repr__(self) -> str:
+        return f"<field text: {len(self.value)} characters>"
+
+    __str__ = __repr__
+
 @dataclass
 class ImeState:
     messages: int = 0
@@ -139,7 +153,9 @@ class ImeState:
     status_counter: Optional[int] = None                # counter_field of the latest field status in this generation
     sel_start: Optional[int] = None                     # selection of the TV's field (positions only, never its content)
     sel_end: Optional[int] = None
-    value_chars: Optional[int] = None                   # length of the TV's field content (the content itself is never kept)
+    value_chars: Optional[int] = None                   # length of the TV's field content
+    field_text: Optional["Hidden"] = None               # the field's content, IN MEMORY ONLY for the field being typed in (never logged or saved):
+                                                        # a Remote v2 edit carries the WHOLE field, so the keyboard must know what is there
     caret: Optional[int] = None                         # where the NEXT insert lands: sel_end, then advanced by our own inserts/deletes
     out_seq: int = 0                                    # outgoing edits in this session
     last_incoming: Optional[str] = None                 # kind of the latest incoming IME message
@@ -162,6 +178,7 @@ def bump(s: "ImeState", why: str) -> None:
     s.generation += 1
     s.fresh_batch = s.fresh_status = s.status_after_batch = False
     s.caret = s.sel_start = s.sel_end = s.value_chars = None
+    s.field_text = None
     s.invalidated = why
     s.focus, s.focus_since = UNKNOWN, time.monotonic()
     s.note("IME SESSION INVALIDATED", f"{why}; generation {s.generation}; waiting for the TV's new field state", generation=s.generation)
@@ -173,6 +190,7 @@ def _status(s: "ImeState", t: Any, kind: str) -> Dict[str, Any]:
         bump(s, "FIELD CHANGED")
     s.status_counter, s.fresh_status, s.status_after_batch = t.counter_field, True, True
     s.sel_start, s.sel_end, s.value_chars = t.start, t.end, len(t.value)
+    s.field_text = Hidden(t.value)
     s.caret = t.end
     s.last_incoming = kind
     return {"counter_field": t.counter_field, "start": t.start, "end": t.end, "value_chars": len(t.value), "generation": s.generation}
@@ -299,6 +317,7 @@ def observe(proto: Any, raw: bytes) -> bool:
         for e in b.edit_info:                                  # the TV reports where its caret is after an edit (positions only)
             if e.HasField("text_field_status"):
                 s.caret = e.text_field_status.end
+                s.field_text = Hidden(e.text_field_status.value)  # what the field holds now (memory only)
         edits = [{"insert": e.insert, "has_status": e.HasField("text_field_status"),
                   "start": e.text_field_status.start if e.HasField("text_field_status") else None,
                   "end": e.text_field_status.end if e.HasField("text_field_status") else None,

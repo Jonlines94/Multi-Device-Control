@@ -66,11 +66,14 @@ def test_outbound_send_text_structure_matches_the_library_and_is_safe(env):
     b = last_batch(env)
     assert (b.ime_counter, b.field_counter) == (6, 2)
     e = b.edit_info[0]
-    assert e.insert == 1 and e.text_field_status.start == len(SECRET) == e.text_field_status.end and e.text_field_status.value == SECRET
+    # 0.27.7: an edit carries the WHOLE field - the new text inserted at the TV's caret (0 here) before what was there
+    assert e.insert == 1 and e.text_field_status.start == len(SECRET) == e.text_field_status.end
+    assert e.text_field_status.value.startswith(SECRET) and e.text_field_status.value != SECRET
     r = ime(env, d)
     assert SECRET not in json.dumps(r)                       # a user text is shown as a length only
+    assert "FIELD-TEXT-MARKER" not in json.dumps(r)          # and the field's own text never appears either
     out = [x for x in r["timeline"] if x["kind"] == "CONTROLLER -> RemoteImeBatchEdit"][-1]
-    assert f"<{len(SECRET)} chars>" in out["detail"] and "hex" not in out
+    assert f"<{len(e.text_field_status.value)} chars>" in out["detail"] and "hex" not in out     # the whole field, as a length only
 
 
 # ------------------------------------------------------------------ transport test ---- #

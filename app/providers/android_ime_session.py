@@ -84,9 +84,14 @@ class GoogleTVImeSession:
             raise SessionNotReady(why)
         st = self.state
         assert st is not None
-        caret = (st.caret or 0) + len(text)
+        # A Remote v2 edit carries the WHOLE field (Google's own library sends the full text): sending only the new
+        # letters made the TV replace the field with them - live typing lost each previous letter (0.27.6).
+        base = st.field_text.value if st.field_text is not None else ""
+        at = len(base) if st.caret is None else max(0, min(st.caret, len(base)))
+        value = base[:at] + text + base[at:]
+        caret = at + len(text)
         return {"ime_counter": (st.ime_counter or 0) if st.fresh_batch else 0, "field_counter": self.field_counter() or 0,
-                "start": caret, "end": caret, "generation": st.generation}
+                "start": caret, "end": caret, "generation": st.generation, "value": value}
 
     def commit(self, text: str) -> Dict[str, int]:
         """Queue ONE edit (synchronous; the library has no acknowledgement). Returns the numbers used. Never logs the text."""
@@ -96,8 +101,9 @@ class GoogleTVImeSession:
             from androidtvremote2.exceptions import ConnectionClosed
             raise ConnectionClosed("Called send_text after disconnect")
         p = self.plan(text)
+        value = p.pop("value")
         msg = RemoteMessage()
-        obj = RemoteImeObject(start=p["start"], end=p["end"], value=text)
+        obj = RemoteImeObject(start=p["start"], end=p["end"], value=value)
         msg.remote_ime_batch_edit.CopyFrom(RemoteImeBatchEdit(ime_counter=p["ime_counter"], field_counter=p["field_counter"],
                                                               edit_info=[RemoteEditInfo(insert=1, text_field_status=obj)]))
         if hasattr(proto, "_reset_idle_disconnect_task"):
@@ -107,6 +113,9 @@ class GoogleTVImeSession:
         assert st is not None
         st.out_seq += 1
         st.caret = p["end"]                                  # the next insert goes after this one, until the TV tells us otherwise
+        st.field_text = android_ime.Hidden(value)            # the field as we just set it (memory only), until the TV reports otherwise
+        st.value_chars = len(value)
+        del value
         st.note("EDIT SENT", f"edit {st.out_seq}: {len(text)} characters; generation {p['generation']}; ime {p['ime_counter']} field {p['field_counter']} caret {p['end']}",
                 chars=len(text), edit=st.out_seq, generation=p["generation"], ime_counter=p["ime_counter"], field_counter=p["field_counter"], caret=p["end"])
         return p
@@ -115,7 +124,11 @@ class GoogleTVImeSession:
         """Backspace went out as Remote v2 DEL keys: move the tracked caret back (never below 0)."""
         st = self.state
         if st is not None and st.caret is not None:
-            st.caret = max(0, st.caret - max(0, count))
+            n = max(0, min(count, st.caret))
+            if st.field_text is not None:                    # the DEL keys removed the characters before the caret
+                v = st.field_text.value
+                st.field_text = android_ime.Hidden(v[:st.caret - n] + v[st.caret:])
+            st.caret = st.caret - n
 
     @classmethod
     def of(cls, remote: Any) -> "GoogleTVImeSession":

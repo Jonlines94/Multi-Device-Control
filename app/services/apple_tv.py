@@ -1071,10 +1071,19 @@ class AppleTVDevice(BaseStreamingDevice):
 
     # Text content is NEVER logged: only its length.
     async def text_append(self, text: str) -> None:
-        await self._call(
-            "keyboard.text_append", lambda atv: atv.keyboard.text_append(text),
-            detail=f"text_len={len(text)}", retry=False,
-        )
+        """Add `text` to the focused field. pyatv's own append restarts the tvOS text session on every call, and the
+        next insert could replace the previous one (live typing lost letters, 0.27.6). So: read the field, then SET the
+        whole field to what it held plus `text` - one known result every time. Falls back to pyatv's append only when
+        the field cannot be read (e.g. a secure field)."""
+        current = await self.text_get()
+        if current is None:
+            await self._call("keyboard.text_append", lambda atv: atv.keyboard.text_append(text),
+                             detail=f"text_len={len(text)}", retry=False)
+            return
+        full = current + text
+        del current
+        await self._call("keyboard.text_set", lambda atv: atv.keyboard.text_set(full),
+                         detail=f"text_len={len(text)} field_len={len(full)}", retry=False)
 
     async def text_set(self, text: str) -> None:
         await self._call(

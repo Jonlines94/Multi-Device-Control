@@ -222,7 +222,13 @@ class FakeATV:
             async def text_append(self, text):
                 guard("text_append")
                 if dev["focus"] == "Focused":
-                    dev["text"] += text
+                    if dev.get("append_replaces_last"):  # what a real tvOS field did with pyatv's append (0.27.6 report)
+                        last = dev.get("_last_append", "")
+                        base = dev["text"][: len(dev["text"]) - len(last)] if last and dev["text"].endswith(last) else dev["text"]
+                        dev["text"] = base + text
+                        dev["_last_append"] = text
+                    else:
+                        dev["text"] += text
 
         class Power:
             async def turn_on(self):

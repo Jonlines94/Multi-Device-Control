@@ -44,7 +44,7 @@ def limit_for(provider: str) -> int:
     return LIMITS.get(provider, DEFAULT_LIMIT)
 
 
-def prepare(text: object, provider: str) -> Prepared:
+def prepare(text: object, provider: str, typed: bool = False) -> Prepared:
     """Make clipboard text safe for a single-line TV field. A newline is NEVER sent as Enter/Submit: line breaks become a
     single space (leading and trailing ones are dropped). Anything that cannot be sent exactly is refused, not altered."""
     if not isinstance(text, str):
@@ -61,7 +61,7 @@ def prepare(text: object, provider: str) -> Prepared:
     out = trimmed.replace("\n", " ").replace("\t", " ")
     cleaned = _CONTROLS.sub("", out)
     removed = len(out) - len(cleaned)
-    if not cleaned.strip():
+    if not cleaned or (not typed and not cleaned.strip()):   # a space typed on its own in the live keyboard is real text
         raise TextRejected("TEXT_EMPTY", "There is no text to send.")
     if len(cleaned) > limit_for(provider):
         raise TextRejected("TEXT_TOO_LARGE", TOO_LARGE)

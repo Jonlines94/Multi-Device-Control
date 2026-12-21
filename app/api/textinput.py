@@ -61,7 +61,7 @@ async def send_text(body: TextSendRequest, request: Request):
     _check_target(row, body.expected_ip)
     target = _target(row, device)
     try:
-        prepared = prepare(body.text, device.provider)
+        prepared = prepare(body.text, device.provider, typed=body.source == "typed")
     except TextRejected as exc:
         raise ApiError(422, exc.code, exc.message) from None
     n = prepared.length

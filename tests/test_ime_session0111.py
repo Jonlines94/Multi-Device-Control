@@ -88,10 +88,12 @@ def test_edits_are_numbered_and_the_caret_follows_our_own_inserts_and_deletes(en
         assert send(env, d, chunk, source="typed").json()["ok"]
         t = last_batch(env).edit_info[0].text_field_status
         pos.append((t.start, t.end, t.value))
-    assert pos == [(3, 3, "hel"), (6, 6, "lo "), (9, 9, "wor"), (11, 11, "ld")]
+    # a Remote v2 edit carries the WHOLE field: sending only "lo " made the TV replace "hel" with it (0.27.6 bug)
+    assert pos == [(3, 3, "hel"), (6, 6, "hello "), (9, 9, "hello wor"), (11, 11, "hello world")]
     assert session(env, d).snapshot()["edits_sent"] == 4
     assert env.client.post("/api/text/key", json={"device_id": d["id"], "expected_ip": d["ip"], "key": "backspace", "count": 4}).json()["ok"]
     assert send(env, d, "x", source="typed").json()["ok"] and last_batch(env).edit_info[0].text_field_status.start == 8     # 11 - 4 + 1
+    assert last_batch(env).edit_info[0].text_field_status.value == "hello wx"
     env.aw.tv_says(d["ip"], show=1, **{})               # the TV reports its own caret again: our tracking resets to it
     assert session(env, d).snapshot()["caret"] == 0
 
@@ -108,6 +110,7 @@ def test_the_tvs_selection_is_the_starting_caret(env):
     snap = session(env, d).snapshot()
     assert snap["caret"] == 5 and snap["field_chars"] == 5 and snap["selection"] == [5, 5]
     assert send(env, d, "ab").json()["ok"] and last_batch(env).edit_info[0].text_field_status.start == 7
+    assert last_batch(env).edit_info[0].text_field_status.value == "helloab"     # inserted at the TV's caret, whole field sent
     assert "hello" not in json.dumps(ime(env, d))        # the field's own content is never kept
 
 

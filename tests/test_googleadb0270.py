@@ -317,3 +317,65 @@ def test_second_session_still_starts_with_the_fast_method(scrcpy):
     assert next(ga.iter_live_scrcpy(TV, 320, stop, variant="args"))[:2] == b"\xff\xd8"
     stop.set()
     assert "cleanup=false" in scrcpy.get()["scrcpy_args"]
+
+
+def _nal(t, first_mb_zero=True, body=b"\x11\x22"):
+    return b"\x00\x00\x00\x01" + bytes([0x60 | t]) + (b"\x80" if first_mb_zero else b"\x00") + body
+
+
+def test_annexb_splitter_makes_whole_frames_with_parameter_sets_on_the_idr():
+    sp = ga.AnnexBFrames()
+    stream = _nal(7) + _nal(8) + _nal(5) + _nal(1) + _nal(1, first_mb_zero=False) + _nal(1) + _nal(7) + _nal(1)
+    frames = []
+    for i in range(0, len(stream), 3):                  # arrives in tiny pieces
+        frames += sp.feed(stream[i:i + 3])
+    assert [idr for idr, _ in frames] == [True, False, False]
+    assert frames[0][1].count(b"\x00\x00\x00\x01") == 3     # SPS + PPS + IDR slice together
+    assert frames[1][1].count(b"\x00\x00\x00\x01") == 2     # a picture of two slices stays one frame
+
+
+def test_live_queue_jumps_to_the_newest_full_picture_when_behind():
+    q = ga.LiveQueue(max_wait=0.35)
+    for i, idr in enumerate([True, False, False, True, False, False]):
+        q.put(idr, bytes([i]), now=0.0)
+    assert q.get(now=0.1) == b"\x00"                    # not behind: in order
+    assert q.get(now=1.0) == b"\x03"                    # behind: skip to the newest IDR (frames 1, 2 dropped)
+    assert q.skipped == 2 and q.get(now=1.0) == b"\x04"
+
+
+def test_live_queue_never_breaks_the_picture_when_no_full_picture_is_waiting():
+    q = ga.LiveQueue(max_wait=0.35)
+    for i in range(3):
+        q.put(False, bytes([i]), now=0.0)
+    assert [q.get(now=1.0) for _ in range(3)] == [b"\x00", b"\x01", b"\x02"] and q.skipped == 0
+    q.put(False, b"\x09", now=1.0)
+    q.put(True, b"\x0a", now=1.0)                       # a full picture is waiting: jump to it
+    assert q.get(now=2.0) == b"\x0a" and q.skipped == 1
+
+
+def test_a_slow_computer_never_builds_up_a_delay(scrcpy, monkeypatch, tmp_path):
+    """0.27.6 report: about 4 s behind the TV. A computer showing 20 pictures a second of a 30 per second stream
+    fell further behind every second (about 2.3 s after 7 s); now it skips ahead and stays live."""
+    ga.pair(TV, 37001, "123456", connect_port=41234, wifi_ip=WIFI)
+    fb = tmp_path / "first-byte"
+    monkeypatch.setenv("FAKE_ADB_SECONDS", "10")
+    monkeypatch.setenv("FAKE_FIRST_BYTE_FILE", str(fb))
+    stop, stats, n, pause = threading.Event(), {}, 0, threading.Event()
+    import time as _t
+    t0 = None
+    for _f in ga.iter_live_scrcpy(TV, 640, stop, expanded=True, max_fps=30, stats=stats):
+        t0 = t0 or _t.monotonic()
+        n += 1
+        pause.wait(1 / 20)            # (time.sleep is stubbed out by the fixture)
+        if _t.monotonic() - t0 > 7:
+            break
+    now = _t.time()
+    stop.set()
+    skipped = stats["queue"].skipped + stats.get("skipped_out", 0)
+    behind = ((now - float(fb.read_text())) * 30 - (n + skipped)) / 30    # frames the TV sent but we neither showed nor skipped
+    assert behind < 1.2, f"{behind:.2f} s behind the TV"
+
+
+def test_encoder_asks_for_a_full_picture_every_second():
+    cmd = ga.scrcpy_commands("adb", "s", "5.1", "0abc", 1280, 30, 6000000, "args")
+    assert "video_codec_options=i-frame-interval:int=1,priority:int=0" in cmd

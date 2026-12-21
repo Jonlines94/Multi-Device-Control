@@ -93,7 +93,8 @@ def test_every_entry_point_uses_the_same_apple_text_path(env, source):
     r = send(env, d, "APPLE TV CLIPBOARD TEST", source=source).json()
     assert r["ok"] is True and r["focus"] == ("UNKNOWN" if source == "typed" else "ACTIVE") and r["characters"] == 23 and r["sent"] is True
     assert field(env) == "APPLE TV CLIPBOARD TEST"
-    assert ("10.48.1.1", "text_append") in env.world.calls            # the existing native text command, not a new mechanism
+    # 0.27.7: the whole field is SET (read + set), not pyatv's append, which lost letters during live typing
+    assert ("10.48.1.1", "text_set") in env.world.calls and ("10.48.1.1", "text_append") not in env.world.calls
     assert r["target"]["name"] == "Guest Cabin 07" and r["target"]["ip"] == APPLE_IP
     assert r["message"] == ("PASTE SENT" if source in ("paste", "direct_paste") else "TEXT SENT")
     assert r["readback"] == (None if source == "typed" else "MATCH") and isinstance(r["duration_ms"], int)
@@ -132,11 +133,12 @@ def test_apple_no_text_focus_sends_nothing(env):
 
 def test_apple_connection_loss_reports_and_does_not_retry(env):
     d = apple(env)
-    env.world.devices[APPLE_IP]["fail"] = {"text_append"}
-    before = sum(1 for c in env.world.calls if c == (APPLE_IP, "text_append"))
+    env.world.devices[APPLE_IP]["fail"] = {"text_append", "text_set"}
+    ops = ("text_append", "text_set")
+    before = sum(1 for c in env.world.calls if c[0] == APPLE_IP and c[1] in ops)
     r = send(env, d, SECRET, sensitive=True).json()
     assert r["ok"] is False and r["sent"] is False and r["code"] != "OK"
-    assert sum(1 for c in env.world.calls if c == (APPLE_IP, "text_append")) - before <= 2     # no retry loop
+    assert sum(1 for c in env.world.calls if c[0] == APPLE_IP and c[1] in ops) - before <= 2     # no retry loop
     assert SECRET not in json.dumps(r)
 
 
@@ -148,6 +150,23 @@ def test_apple_clear_tv_field(env):
     env.world.devices[APPLE_IP]["focus"] = "Unfocused"
     r = env.client.post("/api/text/clear", json={"device_id": d["id"], "expected_ip": d["ip"]}).json()
     assert r["ok"] is False and r["code"] == "NO_FIELD"
+
+
+def test_apple_live_typing_keeps_every_letter(env):
+    """0.27.6 bug: typing in the live keyboard replaced the previous letter(s) with the next ones."""
+    d = apple(env)
+    env.world.devices[APPLE_IP]["append_replaces_last"] = True      # the real tvOS behaviour with pyatv's append
+    for chunk in ("h", "el", "lo", " ", "w", "orld"):
+        assert send(env, d, chunk, source="typed").json()["ok"]
+    assert field(env) == "hello world"
+
+
+def test_a_space_typed_on_its_own_is_sent(env):
+    d = apple(env)
+    for chunk in ("hello", " ", "there"):
+        assert send(env, d, chunk, source="typed").json()["ok"], chunk
+    assert field(env) == "hello there"
+    assert send(env, d, "   ", source="paste").json()["ok"] is False      # a blank paste is still refused
 
 
 # ------------------------------------------------------------------------ Google TV ---- #

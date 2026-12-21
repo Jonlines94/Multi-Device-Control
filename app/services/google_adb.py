@@ -19,6 +19,7 @@ Protected video (Netflix, Disney+...) is black in a screen capture, as on Apple 
 from __future__ import annotations
 
 import asyncio
+import collections
 import glob
 import json
 import logging
@@ -590,8 +591,10 @@ def scrcpy_commands(adb: str, serial: str, version: str, scid: str, max_size: in
     # cleanup=false: scrcpy's clean-up DELETES the server file when a session ends, so the next start (tile -> big
     # view, a restart) ran a missing file and Android aborted it - the 0.27.4 "Aborted". The file simply stays in
     # the TV's temp folder.
+    # i-frame-interval 1 s (scrcpy's default is 10): when the app has to skip ahead to stay live, the next full
+    # picture is never more than a second away. priority 0 = real-time encoding (a standard Android codec key).
     tuned = ["log_level=warn", "cleanup=false", "video_codec=h264", f"max_size={int(max_size)}", f"max_fps={int(max_fps)}",
-             f"video_bit_rate={int(bitrate)}"]
+             f"video_bit_rate={int(bitrate)}", "video_codec_options=i-frame-interval:int=1,priority:int=0"]
     if variant == "args":
         return [adb, "-s", serial, "shell", *base, *tuned]
     if variant == "quoted":
@@ -644,8 +647,105 @@ def _connect_stream(port: int, stop: threading.Event, server: subprocess.Popen, 
     return None, b""
 
 
+class AnnexBFrames:
+    """Splits a raw H.264 (Annex B) byte stream into whole frames. A frame starts at a picture slice whose
+    first_mb_in_slice is 0; parameter sets / SEI / delimiters go with the frame that follows them."""
+
+    def __init__(self) -> None:
+        self.buf = bytearray()
+        self.cur = bytearray()
+        self.cur_has_vcl = False
+        self.cur_idr = False
+        self.pre = bytearray()            # non-picture NAL units waiting for the next frame
+
+    @staticmethod
+    def _starts(b: bytes) -> List[int]:
+        out, i = [], 0
+        while True:
+            j = b.find(b"\x00\x00\x01", i)
+            if j < 0:
+                return out
+            out.append(j - 1 if j > 0 and b[j - 1] == 0 else j)
+            i = j + 3
+
+    def feed(self, data: bytes) -> List[Tuple[bool, bytes]]:
+        self.buf += data
+        starts = self._starts(bytes(self.buf))
+        frames: List[Tuple[bool, bytes]] = []
+        if len(starts) < 2:
+            return frames
+        for a, b in zip(starts, starts[1:]):
+            self._nal(bytes(self.buf[a:b]), frames)
+        del self.buf[:starts[-1]]
+        return frames
+
+    def _nal(self, nal: bytes, frames: List[Tuple[bool, bytes]]) -> None:
+        k = nal.find(b"\x00\x00\x01") + 3
+        if k >= len(nal):
+            return
+        t = nal[k] & 0x1F
+        if t in (1, 5):
+            first_mb_zero = k + 1 < len(nal) and (nal[k + 1] & 0x80) != 0
+            if first_mb_zero and self.cur_has_vcl:
+                frames.append((self.cur_idr, bytes(self.cur)))
+                self.cur, self.cur_has_vcl, self.cur_idr = bytearray(), False, False
+            if not self.cur_has_vcl and self.pre:
+                self.cur += self.pre
+                self.pre = bytearray()
+            self.cur += nal
+            self.cur_has_vcl = True
+            self.cur_idr = self.cur_idr or t == 5
+        else:
+            if self.cur_has_vcl:           # a parameter set / SEI after a picture belongs to the NEXT frame
+                frames.append((self.cur_idr, bytes(self.cur)))
+                self.cur, self.cur_has_vcl, self.cur_idr = bytearray(), False, False
+            self.pre += nal
+
+
+class LiveQueue:
+    """Frames waiting for the decoder. Stays LIVE: when frames wait longer than `max_wait` seconds, everything
+    before the newest full picture (IDR) is skipped - the frames after it build on it and are kept. With the TV
+    sending a full picture every second, the delay can never build up beyond about a second."""
+
+    def __init__(self, max_wait: float = 0.35) -> None:
+        self.q: "collections.deque[Tuple[float, bool, bytes]]" = collections.deque()
+        self.cv = threading.Condition()
+        self.max_wait = max_wait
+        self.skipped = 0
+        self.closed = False
+
+    def put(self, idr: bool, data: bytes, now: Optional[float] = None) -> None:
+        with self.cv:
+            self.q.append((time.monotonic() if now is None else now, idr, data))
+            self.cv.notify()
+
+    def close(self) -> None:
+        with self.cv:
+            self.closed = True
+            self.cv.notify_all()
+
+    def get(self, now: Optional[float] = None, timeout: float = 1.0) -> Optional[bytes]:
+        with self.cv:
+            end = time.monotonic() + timeout
+            while not self.q and not self.closed:
+                left = end - time.monotonic()
+                if left <= 0:
+                    return None
+                self.cv.wait(left)
+            if not self.q:
+                return None
+            t = time.monotonic() if now is None else now
+            if t - self.q[0][0] > self.max_wait:            # behind: jump to the newest full picture, if one is waiting
+                last_idr = max((i for i, (_ts, idr, _d) in enumerate(self.q) if idr), default=0)
+                for _ in range(last_idr):                   # (frames after it are kept: they build on it)
+                    self.q.popleft()
+                    self.skipped += 1
+            return self.q.popleft()[2]
+
+
 def iter_live_scrcpy(device: Dict[str, Any], width: int, stop: threading.Event, keep: Callable[[], bool] = lambda: True,
-                     expanded: bool = False, max_fps: int = 30, variant: str = "args") -> Iterator[bytes]:
+                     expanded: bool = False, max_fps: int = 30, variant: str = "args",
+                     stats: Optional[Dict[str, Any]] = None) -> Iterator[bytes]:
     """Live JPEG frames through scrcpy's server: steady, low latency. Raises AdbError when it cannot start."""
     import random
     adb, ff, srv = find_adb(), nv.find_ffmpeg(), scrcpy_server()
@@ -670,7 +770,8 @@ def iter_live_scrcpy(device: Dict[str, Any], width: int, stop: threading.Event, 
     fr = run(["-s", serial, "forward", f"tcp:{port}", f"localabstract:scrcpy_{scid}"], timeout=10)
     if fr.returncode != 0:
         raise AdbError("COULD NOT OPEN THE SCREEN TUNNEL TO THE TV")
-    max_size, bitrate = (1920, 8_000_000) if expanded else (1280, 3_000_000)
+    # encode at the size that is shown: the big view is 1280 wide, tiles 640 (less to send, decode and convert)
+    max_size, bitrate = (1280, 6_000_000) if expanded else (960, 2_500_000)
     env = adb_env()
     # stdin stays OPEN (a pipe we never write to): an input that ends at once can end the remote session
     server = subprocess.Popen(scrcpy_commands(adb, serial, version, scid, max_size, max_fps, bitrate, variant),
@@ -704,14 +805,32 @@ def iter_live_scrcpy(device: Dict[str, Any], width: int, stop: threading.Event, 
             raise LiveStartError("THE SCREEN SERVER DID NOT START ON THE TV" + (f" ({why.splitlines()[-1][:140]})" if why else ""), why)
         dec = subprocess.Popen(dec_cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **NO_WINDOW)
 
-        def pump() -> None:
+        splitter, live = AnnexBFrames(), LiveQueue()
+
+        def reader() -> None:          # the TV's stream is read AT ONCE, so nothing waits in the network buffers
             try:
-                dec.stdin.write(first)
+                for idr, fr in splitter.feed(first):
+                    live.put(idr, fr)
                 while not stop.is_set():
                     b = so.recv(262144)
                     if not b:
                         break
-                    dec.stdin.write(b)
+                    for idr, fr in splitter.feed(b):
+                        live.put(idr, fr)
+            except (OSError, ValueError):
+                pass
+            finally:
+                live.close()
+
+        def writer() -> None:          # frames go to the decoder; if they queue up, LiveQueue skips ahead
+            try:
+                while not stop.is_set():
+                    fr = live.get()
+                    if fr is None:
+                        if live.closed:
+                            break
+                        continue
+                    dec.stdin.write(fr)
                     dec.stdin.flush()
             except (OSError, ValueError):
                 pass
@@ -720,20 +839,53 @@ def iter_live_scrcpy(device: Dict[str, Any], width: int, stop: threading.Event, 
                     dec.stdin.close()
                 except OSError:
                     pass
-        threading.Thread(target=pump, daemon=True).start()
-        buf = bytearray()
+        threading.Thread(target=reader, daemon=True).start()
+        threading.Thread(target=writer, daemon=True).start()
+        if stats is not None:
+            stats["queue"] = live
+        # the decoder's pictures are read continuously and only the NEWEST is handed on (as the Apple TV decoder
+        # does), so nothing queues between the decoder and the screen either
+        newest: Dict[str, Any] = {"jpg": None, "n": 0, "done": False}
+        cv = threading.Condition()
+
+        def out_reader() -> None:
+            buf = bytearray()
+            try:
+                while True:
+                    chunk = dec.stdout.read1(65536) if hasattr(dec.stdout, "read1") else dec.stdout.read(65536)
+                    if not chunk:
+                        break
+                    buf += chunk
+                    while True:
+                        a = buf.find(nv.SOI)
+                        b = buf.find(nv.EOI, a + 2) if a >= 0 else -1
+                        if a < 0 or b < 0:
+                            break
+                        with cv:
+                            newest["jpg"] = bytes(buf[a:b + 2])
+                            newest["n"] += 1
+                            cv.notify()
+                        del buf[:b + 2]
+            except (OSError, ValueError):
+                pass
+            finally:
+                with cv:
+                    newest["done"] = True
+                    cv.notify()
+        threading.Thread(target=out_reader, daemon=True).start()
+        seen = 0
         while not stop.is_set() and keep():
-            chunk = dec.stdout.read1(65536) if hasattr(dec.stdout, "read1") else dec.stdout.read(65536)
-            if not chunk:
-                break
-            buf += chunk
-            while True:
-                a = buf.find(nv.SOI)
-                b = buf.find(nv.EOI, a + 2) if a >= 0 else -1
-                if a < 0 or b < 0:
-                    break
-                yield bytes(buf[a:b + 2])
-                del buf[:b + 2]
+            with cv:
+                while newest["n"] == seen and not newest["done"] and not stop.is_set():
+                    cv.wait(0.5)
+                if newest["n"] == seen:
+                    if newest["done"]:
+                        break
+                    continue
+                if stats is not None:
+                    stats["skipped_out"] = stats.get("skipped_out", 0) + (newest["n"] - seen - 1)
+                seen, jpg = newest["n"], newest["jpg"]
+            yield jpg
     finally:
         if so is not None:
             try:

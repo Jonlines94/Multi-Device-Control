@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.27.7 - Live keyboard fixed on Google TV and Apple TV; Google TV live view stays live
+**Keyboard**
+* **Google TV: typing no longer replaces the previous letters.** A Remote v2 text edit carries the whole field
+  (as Google's own library sends it); the keyboard sent only the newest letters, so the TV replaced the field with
+  them. The app now keeps the field's current text in memory (never logged, saved or shown - only its length
+  appears anywhere), inserts the new letters at the cursor and sends the whole field. Backspace keeps it in step.
+* **Apple TV: typing and paste keep every letter.** pyatv's append restarts the tvOS text session on every call,
+  and the next insert could replace the previous one. The app now reads the field and sets the whole field to what
+  it held plus the new text (pyatv's append only for a field that cannot be read). Paste uses the same route.
+* A space typed on its own in the live keyboard (after a pause) is now sent; it was refused as "no text".
+
+**Google TV live view**
+* **No more growing delay.** If the computer could not show pictures quite as fast as the TV sent them, the
+  difference queued up between the TV and the screen and the delay grew every second (about 4 s after a while).
+  The stream is now read at once, and when pictures queue up the app jumps to the newest full picture and skips
+  the stale ones - only the newest decoded picture is ever shown, as on Apple TV. A slow computer shows fewer
+  pictures a second, never older ones.
+* The TV now sends a full picture every second (was 10), so a jump ahead is short, and encodes at the size shown
+  (1280 wide for the big view, 960 for tiles) - less to send, decode and convert.
+
 ## 0.27.6 - Google TV live view: the real cause of "Aborted" fixed
 * The Live test on the Google TV Streamer showed the fast route works (first picture in under 2 s) and found the
   cause of the earlier "Aborted": scrcpy's clean-up deleted the server file from the TV when a session ended, and

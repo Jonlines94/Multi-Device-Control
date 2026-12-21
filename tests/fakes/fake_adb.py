@@ -95,14 +95,17 @@ elif cmd == "shell" and any("app_process" in x for x in a):
     import time as _time
     _time.sleep(float(os.environ.get("FAKE_SCRCPY_DELAY", "0")))   # a real TV's encoder takes a moment to start
     ff = os.environ["FAKE_ADB_FFMPEG"]
-    p = subprocess.Popen([ff, "-hide_banner", "-loglevel", "error", "-re", "-f", "lavfi", "-i", "testsrc=size=640x360:rate=15",
+    p = subprocess.Popen([ff, "-hide_banner", "-loglevel", "error", "-re", "-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=30",
                           "-t", os.environ.get("FAKE_ADB_SECONDS", "2"), "-c:v", "libx264", "-preset", "ultrafast",
-                          "-tune", "zerolatency", "-f", "h264", "-"], stdout=subprocess.PIPE)
+                          "-tune", "zerolatency", "-b:v", "8M", "-g", "60", "-f", "h264", "-"], stdout=subprocess.PIPE)
     try:
+        first = True
         while True:
             b = p.stdout.read(4096)
             if not b:
                 break
+            if first and os.environ.get("FAKE_FIRST_BYTE_FILE"):
+                open(os.environ["FAKE_FIRST_BYTE_FILE"], "w").write(repr(_time.time())); first = False
             conn.sendall(b)
     except OSError:
         pass
