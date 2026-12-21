@@ -240,7 +240,8 @@ def test_falls_back_to_screenrecord_when_scrcpy_cannot_start(scrcpy, monkeypatch
     f = next(ga.iter_live_best(TV, 6, 320, stop, on_method=methods.append))
     stop.set()
     assert f[:2] == b"\xff\xd8" and methods[0] == "scrcpy" and methods[1].startswith("screenrecord:")
-    assert "SCREEN SERVER DID NOT START" in methods[1]
+    assert "SCREEN SERVER DID NOT START" in methods[1] and "LIVE TEST" in methods[1]
+    assert scrcpy.get()["variants_tried"] == list(ga.LIVE_VARIANTS)
 
 
 def test_bundled_scrcpy_server_sits_next_to_adb(tmp_path, monkeypatch):
@@ -263,3 +264,40 @@ def test_scrcpy_waits_for_a_slow_encoder_instead_of_hanging_up(scrcpy, monkeypat
     f = next(ga.iter_live_best(TV, 6, 320, stop, on_method=methods.append))
     stop.set()
     assert f[:2] == b"\xff\xd8" and methods == ["scrcpy"]
+
+
+def test_a_tv_that_aborts_one_start_method_gets_the_next_and_it_is_remembered(scrcpy, monkeypatch):
+    """The Google TV Streamer printed 'Aborted' for the first start method (0.27.4): the next one is tried."""
+    ga.pair(TV, 37001, "123456", connect_port=41234, wifi_ip=WIFI)
+    scrcpy.put(abort_variants=["args"])
+    stop, methods = threading.Event(), []
+    f = next(ga.iter_live_best(TV, 6, 320, stop, on_method=methods.append))
+    stop.set()
+    assert f[:2] == b"\xff\xd8" and "screenrecord" not in " ".join(methods)
+    assert scrcpy.get()["variants_tried"][:2] == ["args", "quoted"]
+    assert ga.device_pairing(41)["live_variant"] == "quoted"
+    assert ga._variant_order(TV)[0] == "quoted"          # next time it starts with what worked
+
+
+def test_quoted_start_is_one_shell_line_with_nohup():
+    cmd = ga.scrcpy_commands("adb", "s", "5.1", "0abc", 1280, 20, 3000000, "quoted")
+    assert len(cmd) == 5 and cmd[4].startswith("CLASSPATH=") and " nohup app_process / com.genymobile.scrcpy.Server 5.1 " in cmd[4]
+    m = ga.scrcpy_commands("adb", "s", "5.1", "0abc", 1280, 20, 3000000, "minimal")[4]
+    assert "max_fps" not in m and "video_codec" not in m and "raw_stream=true" in m
+
+
+def test_live_test_reports_each_method_and_the_tv_log_when_all_fail(scrcpy, env):
+    ga.pair(TV, 37001, "123456", connect_port=41234, wifi_ip=WIFI)
+    scrcpy.put(scrcpy_fail=True)
+    r = ga.live_test(TV)
+    assert r["result"] == "THE SCREEN SERVER DID NOT START"
+    assert [a["method"] for a in r["attempts"]] == list(ga.LIVE_VARIANTS)
+    assert all("Aborted" in a["output"] for a in r["attempts"])
+    assert "SIGABRT" in r["tv_log"] and "unrelated" not in r["tv_log"]
+    assert r["ro.product.model"] == "Google TV Streamer" and r["server"]["version"] == "3.3.4"
+
+
+def test_live_test_says_works_and_stops_at_the_first_good_method(scrcpy):
+    ga.pair(TV, 37001, "123456", connect_port=41234, wifi_ip=WIFI)
+    r = ga.live_test(TV)
+    assert r["result"].startswith("WORKS (args") and len(r["attempts"]) == 1 and r["attempts"][0]["pictures"] > 5

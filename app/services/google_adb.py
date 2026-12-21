@@ -577,11 +577,31 @@ def _free_port() -> int:
         return so.getsockname()[1]
 
 
-def scrcpy_commands(adb: str, serial: str, version: str, scid: str, max_size: int, max_fps: int, bitrate: int) -> List[str]:
-    return [adb, "-s", serial, "shell", f"CLASSPATH={SCRCPY_REMOTE}", "app_process", "/", "com.genymobile.scrcpy.Server",
-            version, f"scid={scid}", "log_level=warn", "tunnel_forward=true", "audio=false", "control=false",
-            "cleanup=true", "raw_stream=true", "video_codec=h264", f"max_size={int(max_size)}", f"max_fps={int(max_fps)}",
-            f"video_bit_rate={int(bitrate)}"]
+LIVE_VARIANTS = ("args", "quoted", "minimal")
+
+
+def scrcpy_commands(adb: str, serial: str, version: str, scid: str, max_size: int, max_fps: int, bitrate: int,
+                    variant: str = "args") -> List[str]:
+    """How the server is started. "args": each part its own argument (scrcpy's own client does this);
+    "quoted": one quoted shell line with nohup (the fix reported for 'Aborted' when started by another program over
+    network ADB); "minimal": quoted, scrcpy's defaults for codec / size / rate / bit rate."""
+    base = [f"CLASSPATH={SCRCPY_REMOTE}", "app_process", "/", "com.genymobile.scrcpy.Server", version, f"scid={scid}",
+            "tunnel_forward=true", "audio=false", "control=false", "raw_stream=true"]
+    tuned = ["log_level=warn", "cleanup=true", "video_codec=h264", f"max_size={int(max_size)}", f"max_fps={int(max_fps)}",
+             f"video_bit_rate={int(bitrate)}"]
+    if variant == "args":
+        return [adb, "-s", serial, "shell", *base, *tuned]
+    if variant == "quoted":
+        line = " ".join([base[0], "nohup", *base[1:], *tuned])
+    else:
+        line = " ".join([base[0], "nohup", *base[1:], "log_level=info", "cleanup=false"])
+    return [adb, "-s", serial, "shell", line]
+
+
+class LiveStartError(AdbError):
+    def __init__(self, msg: str, output: str = "") -> None:
+        super().__init__(msg)
+        self.output = output
 
 
 def _connect_stream(port: int, stop: threading.Event, server: subprocess.Popen, wait_s: float = 15.0):
@@ -622,7 +642,7 @@ def _connect_stream(port: int, stop: threading.Event, server: subprocess.Popen, 
 
 
 def iter_live_scrcpy(device: Dict[str, Any], width: int, stop: threading.Event, keep: Callable[[], bool] = lambda: True,
-                     expanded: bool = False, max_fps: int = 30) -> Iterator[bytes]:
+                     expanded: bool = False, max_fps: int = 30, variant: str = "args") -> Iterator[bytes]:
     """Live JPEG frames through scrcpy's server: steady, low latency. Raises AdbError when it cannot start."""
     import random
     adb, ff, srv = find_adb(), nv.find_ffmpeg(), scrcpy_server()
@@ -642,10 +662,19 @@ def iter_live_scrcpy(device: Dict[str, Any], width: int, stop: threading.Event, 
         raise AdbError("COULD NOT OPEN THE SCREEN TUNNEL TO THE TV")
     max_size, bitrate = (1920, 8_000_000) if expanded else (1280, 3_000_000)
     env = adb_env()
-    server = subprocess.Popen(scrcpy_commands(adb, serial, version, scid, max_size, max_fps, bitrate), stdout=subprocess.PIPE,
-                              stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env, **NO_WINDOW)
+    # stdin stays OPEN (a pipe we never write to): an input that ends at once can end the remote session
+    server = subprocess.Popen(scrcpy_commands(adb, serial, version, scid, max_size, max_fps, bitrate, variant),
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.PIPE, env=env, **NO_WINDOW)
     srv_out: List[bytes] = []
-    threading.Thread(target=lambda: srv_out.append(server.stdout.read(4000)), daemon=True).start()
+
+    def read_out() -> None:
+        try:
+            for line in iter(server.stdout.readline, b""):
+                if sum(len(x) for x in srv_out) < 20000:
+                    srv_out.append(line)
+        except (OSError, ValueError):
+            pass
+    threading.Thread(target=read_out, daemon=True).start()
     dec_cmd = [ff, "-hide_banner", "-loglevel", "error", "-fflags", "+discardcorrupt", "-flags", "low_delay", "-threads", "1",
                "-probesize", "32768", "-analyzeduration", "0", "-f", "h264", "-i", "-", "-an", "-vf", f"scale={int(width)}:-2",
                "-fps_mode", "passthrough", "-flush_packets", "1", "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "5", "-"]
@@ -659,9 +688,10 @@ def iter_live_scrcpy(device: Dict[str, Any], width: int, stop: threading.Event, 
                 server.wait(timeout=2)
             except subprocess.TimeoutExpired:
                 pass
-            why = (srv_out[0].decode("utf-8", "replace") if srv_out and srv_out[0] else "").strip()
+            time.sleep(0.3)
+            why = b"".join(srv_out).decode("utf-8", "replace").strip()
             _pushed.pop(serial, None)
-            raise AdbError("THE SCREEN SERVER DID NOT START ON THE TV" + (f" ({why.splitlines()[-1][:140]})" if why else ""))
+            raise LiveStartError("THE SCREEN SERVER DID NOT START ON THE TV" + (f" ({why.splitlines()[-1][:140]})" if why else ""), why)
         dec = subprocess.Popen(dec_cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **NO_WINDOW)
 
         def pump() -> None:
@@ -700,6 +730,10 @@ def iter_live_scrcpy(device: Dict[str, Any], width: int, stop: threading.Event, 
                 so.close()
             except OSError:
                 pass
+        try:
+            server.stdin.close()
+        except OSError:
+            pass
         for p in (dec, server):
             if p is not None and p.poll() is None:
                 p.kill()
@@ -714,42 +748,130 @@ def iter_live_scrcpy(device: Dict[str, Any], width: int, stop: threading.Event, 
             pass
 
 
+def tv_log(serial: str, lines: int = 400) -> str:
+    """The TV's recent system log lines about the screen server (why Android aborted it)."""
+    try:
+        r = run(["-s", serial, "logcat", "-d", "-t", str(lines)], timeout=15)
+    except AdbError as exc:
+        return f"(could not read the TV log: {exc})"
+    keep = re.compile(r"app_process|scrcpy|AndroidRuntime|DEBUG\s*:|libc\s*:|Abort|FATAL|SIGABRT|art\s*:|dex2oat|linker", re.I)
+    out = [ln for ln in (r.stdout or "").splitlines() if keep.search(ln)]
+    return "\n".join(out[-60:]) or "(nothing about the screen server in the TV log)"
+
+
+def _variant_order(device: Dict[str, Any]) -> List[str]:
+    good = (device_pairing(int(device["id"])) or {}).get("live_variant")
+    return ([good] if good in LIVE_VARIANTS else []) + [v for v in LIVE_VARIANTS if v != good]
+
+
 def iter_live_best(device: Dict[str, Any], fps: float, width: int, stop: threading.Event,
                    keep: Callable[[], bool] = lambda: True, expanded: bool = False,
                    on_restart: Optional[Callable[[int], None]] = None, on_method: Optional[Callable[[str], None]] = None) -> Iterator[bytes]:
-    """scrcpy's server when it is bundled and starts; Android's screenrecord otherwise (fallback). A scrcpy stream
-    that ends is started again (the TV slept, the link dropped)."""
+    """scrcpy's server when it is bundled and starts (each start method tried in turn, the one that works is
+    remembered for this TV); Android's screenrecord otherwise. A scrcpy stream that ends is started again."""
     max_fps = 30 if expanded else int(max(10, min(30, fps * 2)))
     if scrcpy_server():
-        runs = 0
-        while not stop.is_set() and keep():
+        order = _variant_order(device)
+        variant: Optional[str] = None
+        errors: List[str] = []
+        if on_method:
+            on_method("scrcpy")
+        for v in order:
+            if stop.is_set() or not keep():
+                return
             got = 0
-            t0 = time.monotonic()
-            runs += 1
-            if on_method:
-                on_method("scrcpy")
             try:
-                for f in iter_live_scrcpy(device, width, stop, keep, expanded, max_fps):
+                for f in iter_live_scrcpy(device, width, stop, keep, expanded, max_fps, v):
+                    if got == 0:
+                        variant = v
+                        if (device_pairing(int(device["id"])) or {}).get("live_variant") != v:
+                            _remember(int(device["id"]), live_variant=v)
                     got += 1
                     yield f
             except AdbError as exc:
-                if runs == 1 and got == 0:
-                    log.warning("scrcpy server did not start (%s) - Android screenrecord instead", exc)
-                    if on_method:
-                        on_method("screenrecord:" + str(exc)[:160])
-                    break
-                raise
-            if stop.is_set() or not keep():
-                return
-            if on_restart:
-                on_restart(runs + 1)
-            if got == 0 and time.monotonic() - t0 < 5:
-                raise AdbError("THE TV STOPPED SENDING ITS SCREEN")
-            stop.wait(1.0)
-        else:
+                if got:
+                    raise
+                errors.append(f"{v}: {exc}")
+                log.warning("scrcpy start method '%s' failed: %s %s", v, exc, getattr(exc, "output", "")[-600:])
+                continue
+            break
+        if variant:
+            runs = 1
+            while not stop.is_set() and keep():
+                stop.wait(1.0)
+                if stop.is_set() or not keep():
+                    return
+                runs += 1
+                if on_restart:
+                    on_restart(runs)
+                got, t0 = 0, time.monotonic()
+                for f in iter_live_scrcpy(device, width, stop, keep, expanded, max_fps, variant):
+                    got += 1
+                    yield f
+                if got == 0 and time.monotonic() - t0 < 5:
+                    raise AdbError("THE TV STOPPED SENDING ITS SCREEN")
             return
         if stop.is_set() or not keep():
             return
-    if on_method and not scrcpy_server():
+        try:
+            tail = tv_log(serial_for(device))
+            log.warning("google tv %s: every scrcpy start method failed (%s). TV log:\n%s", device.get("id"), "; ".join(errors), tail)
+        except AdbError:
+            pass
+        if on_method:
+            on_method("screenrecord:" + (errors[-1].split(": ", 1)[-1] if errors else "SCREEN SERVER FAILED")[:150]
+                      + " - USE SCREEN SETUP > LIVE TEST")
+    elif on_method:
         on_method("screenrecord:SCRCPY SERVER IS NOT IN THIS INSTALL")
     yield from iter_live(device, fps, width, stop, keep, expanded, on_restart)
+
+
+def live_test(device: Dict[str, Any]) -> Dict[str, Any]:
+    """Screen setup > Live test: every scrcpy start method in turn, with its output, plus the facts and TV log
+    needed to tell why a TV refuses. Nothing is changed on the TV except the temporary server file."""
+    out: Dict[str, Any] = {"adb": adb_status(), "server": None, "attempts": []}
+    srv = scrcpy_server()
+    out["server"] = {"version": srv[1], "bytes": os.path.getsize(srv[0])} if srv else None
+    serial = serial_for(device)
+    out["serial"] = serial
+    for prop in ("ro.product.model", "ro.build.version.release", "ro.build.version.sdk", "ro.build.fingerprint"):
+        try:
+            out[prop] = (run(["-s", serial, "shell", "getprop", prop], timeout=8).stdout or "").strip()
+        except AdbError:
+            out[prop] = None
+    if not srv:
+        out["result"] = "THE SCRCPY SERVER IS NOT IN THIS INSTALL"
+        return out
+    _pushed.pop(serial, None)
+    for v in LIVE_VARIANTS:
+        stop = threading.Event()
+        t0 = time.monotonic()
+        rec: Dict[str, Any] = {"method": v}
+        try:
+            n = 0
+            for _f in iter_live_scrcpy(device, 320, stop, lambda: True, False, 15, v):
+                n += 1
+                if n == 1:
+                    rec["first_picture_s"] = round(time.monotonic() - t0, 2)
+                if time.monotonic() - t0 > rec["first_picture_s"] + 3:
+                    break
+            stop.set()
+            span = time.monotonic() - t0 - rec.get("first_picture_s", 0)
+            rec.update(ok=n > 0, pictures=n, fps=round(n / max(span, 0.1), 1) if n else 0)
+        except AdbError as exc:
+            stop.set()
+            rec.update(ok=False, error=str(exc), output=getattr(exc, "output", "")[-3000:])
+        out["attempts"].append(rec)
+        try:
+            jar = run(["-s", serial, "shell", "ls", "-l", SCRCPY_REMOTE], timeout=8)
+            rec["file_on_tv"] = (jar.stdout or jar.stderr or "").strip()
+        except AdbError:
+            pass
+        if rec.get("ok"):
+            _remember(int(device["id"]), live_variant=v)
+            break
+    ok = next((a for a in out["attempts"] if a.get("ok")), None)
+    out["result"] = f"WORKS ({ok['method']}, first picture in {ok['first_picture_s']} s, {ok['fps']} pictures a second)" if ok else "THE SCREEN SERVER DID NOT START"
+    if not ok:
+        out["tv_log"] = tv_log(serial)
+    return out

@@ -61,11 +61,22 @@ elif cmd == "forward":
         print("")
     else:
         st.setdefault("forwards", {})[a[2].split("scrcpy_")[-1]] = int(a[1].split(":")[1])
-elif cmd == "shell" and "app_process" in a:
+elif cmd == "logcat":
+    print("12-21 15:20:01.000  4660  4660 F DEBUG   : pid: 4660, name: main  >>> app_process <<<")
+    print("12-21 15:20:01.000  4660  4660 F DEBUG   : signal 6 (SIGABRT), code -1 (SI_QUEUE)")
+    print("12-21 15:20:01.000  1000  1000 I SomethingElse: unrelated")
+elif cmd == "shell" and a[1:2] == ["getprop"]:
+    print({"ro.product.model": "Google TV Streamer", "ro.build.version.release": "14"}.get(a[2], ""))
+elif cmd == "shell" and a[1:2] == ["ls"]:
+    print("-rw-rw-rw- 1 shell shell 90788 2026-12-21 15:20 " + a[-1])
+elif cmd == "shell" and any("app_process" in x for x in a):
+    a = cmd_parts = " ".join(a).split()
     # a stand-in for scrcpy's server: listens where `adb forward` would and streams raw H.264 to the first client
     import socket
-    if st.get("scrcpy_fail"):
-        save(); print("[server] ERROR: Could not create encoder"); sys.exit(1)
+    variant = "minimal" if "log_level=info" in a else ("quoted" if "nohup" in a else "args")
+    st.setdefault("variants_tried", []).append(variant)
+    if st.get("scrcpy_fail") or variant in st.get("abort_variants", []):
+        save(); print("Aborted"); sys.exit(134)
     scid = next(x.split("=", 1)[1] for x in a if x.startswith("scid="))
     st["scrcpy_args"] = a
     port = st["forwards"][scid]

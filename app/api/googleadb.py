@@ -6,6 +6,7 @@
     POST   /api/google-adb/{id}/pair       {pair_port, code, wifi_ip?, connect_port?}: pair, connect, switch to port 5555
     POST   /api/google-adb/{id}/connect    connect again (5555 over the cable, else find the wireless-debugging port)
     POST   /api/google-adb/{id}/test       one still from the TV (proves the whole route)
+    POST   /api/google-adb/{id}/live-test  every way of starting the live picture, with a copyable report
     DELETE /api/google-adb/{id}/pair       forget this TV's screen-view pairing
 """
 from __future__ import annotations
@@ -115,6 +116,17 @@ async def test(device_id: int, request: Request):
         raise ApiError(409, "ADB", str(exc)) from None
     mime = "image/jpeg" if jpg[:2] == b"\xff\xd8" else "image/png"
     return {"ok": True, "image": f"data:{mime};base64," + base64.b64encode(jpg).decode()}
+
+
+@router.post("/{device_id}/live-test")
+async def live_test(device_id: int, request: Request):
+    """Try every way of starting the live picture on this TV and report what happened (copyable report)."""
+    _need("screenwall.view")
+    d = _device(request, device_id)
+    try:
+        return await asyncio.to_thread(ga.live_test, d)
+    except ga.AdbError as exc:
+        raise ApiError(409, "ADB", str(exc)) from None
 
 
 @router.delete("/{device_id}/pair")

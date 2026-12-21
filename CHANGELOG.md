@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.27.5 - Google TV live view: works out how to start on each TV
+* On the Google TV Streamer, scrcpy's screen server was stopped by Android as it started ("Aborted"), so the
+  slow fallback was used. The app now tries three ways of starting it in turn - separate arguments with the
+  input kept open, one quoted shell line with nohup (the fix others reported for exactly this error over network
+  ADB), and scrcpy's defaults - and remembers, per TV, the one that works.
+* If none works, the TV's own system log for that moment is saved to the app log, and the big view's label points
+  to the new **Live test** button.
+* **Screen setup > Google TV screen view > Live test**: tries each start method on that TV and shows a report
+  (TV model, Android version, each method's result and output, the TV log) with **Copy report**.
+
 ## 0.27.4 - Google TV live view really uses the fast route
 * Fixed: on a real Google TV the fast live picture (scrcpy's screen server) never started and the slow fallback
   (screenrecord) was used instead. The app hung up if the TV's video encoder took more than 1.5 seconds to send

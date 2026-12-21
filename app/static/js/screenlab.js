@@ -386,7 +386,7 @@ function nextInQueue() {
 // Wi-Fi; the controller then switches it to the fixed port 5555, which keeps working over the cable until the TV
 // restarts. Google TVs that are not paired here stay exactly as before (control only).
 const GSTATE = { READY: ['Ready', 'ok'], NOT_PAIRED: ['Not paired', 'warn'], NOT_READY: ['Not ready', 'warn'] };
-const G = { open: null, shot: {} };
+const G = { open: null, shot: {}, live: {} };
 function googleSteps() {
   const li = (t) => h('li', { text: t });
   return h('details', { class: 'gadb-steps' }, h('summary', { text: 'How to set up a Google TV (once per TV)' }),
@@ -436,11 +436,16 @@ function googleBox() {
         paired ? btn('Test', async () => {
           try { G.shot[d.id] = (await api.post(`/google-adb/${d.id}/test`, {})).image; draw(); } catch (e) { toast(e.message, 'error'); }
         }) : null,
+        paired ? btn('Live test', async () => {
+          toast('Testing the live picture on the TV - about 20 seconds', 'info');
+          try { G.live[d.id] = await api.post(`/google-adb/${d.id}/live-test`, {}); draw(); } catch (e) { toast(e.message, 'error'); }
+        }) : null,
         paired ? btn('Forget', async () => {
           if (!confirm(`Forget the screen-view pairing for ${d.name}?`)) return;
           try { await api.del(`/google-adb/${d.id}/pair`); delete G.shot[d.id]; await refreshGoogle(); } catch (e) { toast(e.message, 'error'); }
         }) : null));
     if (G.open === d.id) row.append(googlePairArea(d));
+    if (G.live[d.id]) row.append(liveReport(d, G.live[d.id]));
     if (G.shot[d.id]) row.append(h('div', { class: 'atvf-pair' }, h('img', { src: G.shot[d.id], alt: `Screen of ${d.name}`, style: 'max-width:320px;border-radius:6px' }),
       h('span', { class: 'faint', text: 'Does this match what the TV shows?' })));
     return row;
@@ -465,6 +470,18 @@ function googlePairArea(d) {
   code.onkeydown = (e) => { if (e.key === 'Enter') go.click(); };
   setTimeout(() => ip.focus(), 30);
   return h('div', { class: 'atvf-pair' }, h('span', { text: 'From "Pair device with pairing code" on the TV:' }), ip, h('span', { text: ':' }), port, code, go);
+}
+function liveReport(d, r) {
+  const ok = String(r.result || '').startsWith('WORKS');
+  const text = JSON.stringify({ device: d.name, ...r }, null, 2);
+  const copy = h('button', { class: 'btn small', type: 'button', text: 'Copy report' });
+  copy.onclick = async () => { try { await navigator.clipboard.writeText(text); toast('Report copied - paste it to Claude', 'success'); } catch (e) { toast('Could not copy', 'error'); } };
+  const close = h('button', { class: 'btn small quiet', type: 'button', text: 'Close' });
+  close.onclick = () => { delete G.live[d.id]; draw(); };
+  return h('div', { class: 'atvf-pair', style: 'flex-direction:column;align-items:stretch' },
+    h('div', { class: `lab-status ${ok ? 'ok' : 'warn'}`, text: `Live test: ${r.result}` }),
+    h('pre', { class: 'mono', style: 'max-height:220px;overflow:auto;white-space:pre-wrap;font-size:11px;margin:6px 0', text }),
+    h('div', { class: 'row', style: 'gap:6px' }, copy, close));
 }
 async function refreshGoogle() { try { L.gfleet = await api.get('/google-adb/devices'); } catch (e) { /* keep */ } draw(); }
 
