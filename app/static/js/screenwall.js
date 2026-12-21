@@ -16,7 +16,7 @@ import { startSignIn } from './appshared.js';
 // device state: no per-tile polling. The screen area never fakes a picture - no device offers a screen source
 // today, so every populated tile shows SCREEN PREVIEW NOT AVAILABLE.
 const PAD = (n) => String(n).padStart(2, '0');
-const W = { ctrl: false, picked: new Set(), remote: null, panel: null, walls: [], wall: null, edit: false, mode: false, tiles: [], root: null, grid: null, offs: [], dragFrom: null, sel: null, vis: null, caps: {}, meta: {}, seqs: {}, timer: null, ticking: false };
+const W = { load: null, ctrl: false, picked: new Set(), remote: null, panel: null, walls: [], wall: null, edit: false, mode: false, tiles: [], root: null, grid: null, offs: [], dragFrom: null, sel: null, vis: null, caps: {}, meta: {}, seqs: {}, timer: null, ticking: false };
 
 const remember = (id) => { try { sessionStorage.setItem('atvfc.wall', String(id)); } catch (e) { /* convenience only */ } };
 const remembered = () => { try { return Number(sessionStorage.getItem('atvfc.wall')) || null; } catch (e) { return null; } };
@@ -117,10 +117,84 @@ function actions() {
   return [sel, menu,
     missing.length ? h('button', { class: 'btn', type: 'button', id: 'wall-fill-btn', title: `Put the ${W.wall.group_name} devices that are not on this wall into its empty screens`, onclick: () => fillWall(false) },
       icon('plus', 14), `Add ${missing.length} from ${W.wall.group_name}`) : null,
+    W.liveOk ? h('button', { class: 'btn' + (W.load ? ' primary' : ''), type: 'button', id: 'wall-live-btn', title: 'How many Apple TV tiles play live at once, and how this computer is coping', onclick: () => toggleLoad() },
+      icon('pulse', 14), W.liveLimit != null ? `Live ${W.liveLimit}` : 'Live') : null,
     h('button', { class: 'btn' + (W.ctrl ? ' primary' : ''), type: 'button', id: 'wall-remote-btn', title: 'Control several devices on this wall at once', onclick: () => setCtrl(!W.ctrl) }, icon('control', 14), W.ctrl ? 'Close remote' : 'Remote'),
     h('button', { class: 'btn' + (W.edit ? ' primary' : ''), type: 'button', id: 'wall-edit-btn', onclick: () => { W.edit = !W.edit; if (W.edit) setCtrl(false, true); draw(); } }, icon('edit', 14), W.edit ? 'Done' : 'Edit wall'),
     h('button', { class: 'btn', type: 'button', id: 'wall-mode-btn', onclick: () => setMode(true) }, icon('expand', 14), 'Wall mode')];
 }
+// ------------------------------------------------------------------ live tiles + load readout (0.23.0) ----
+// Change how many Apple TV tiles play live (applies at once, up to 40) and watch what it costs: every live tile's
+// measured frame rate against the target, and this computer's CPU / memory. For finding the breaking point.
+async function checkLive() {
+  try {
+    const b = await api.get('/atv-bridge/status');
+    W.liveOk = !!b.available; W.liveLimit = b.wall ? b.wall.max_live_tiles : null;
+  } catch (e) { W.liveOk = false; }
+  if (W.wall) shell.setPage({ title: 'Screen Wall', meta: meta(), actions: actions() });
+}
+function toggleLoad() {
+  if (W.load) { clearTimeout(W.load.timer); W.load.el.remove(); W.load = null; }
+  else {
+    const el = h('div', { class: 'wall-load', role: 'dialog', 'aria-label': 'Live tiles and load' });
+    W.root.append(el);
+    W.load = { el, timer: null, data: null };
+    pollLoad();
+  }
+  shell.setPage({ title: 'Screen Wall', meta: meta(), actions: actions() });
+}
+async function setLive(changes) {
+  try {
+    const r = await api.post('/atv-bridge/wall', changes);
+    W.liveLimit = r.wall.max_live_tiles;
+    shell.setPage({ title: 'Screen Wall', meta: meta(), actions: actions() });
+    if (W.load) { clearTimeout(W.load.timer); pollLoad(); }
+  } catch (e) { toast(e.message, 'error'); }
+}
+async function pollLoad() {
+  if (!W.load) return;
+  try { W.load.data = await api.get('/atv-bridge/load'); } catch (e) { W.load.data = { error: e.message }; }
+  if (!W.load) return;
+  drawLoad();
+  W.load.timer = setTimeout(pollLoad, 2000);
+}
+const VERDICT = { OK: 'ok', IDLE: '', STRUGGLING: 'warn', 'AT LIMIT': 'warn', OVERLOADED: 'bad' };
+function drawLoad() {
+  const L = W.load, d = L.data || {};
+  clear(L.el);
+  if (d.error) { L.el.append(h('div', { class: 'wall-err', text: d.error })); return; }
+  const w = d.wall || {};
+  const limit = w.max_live_tiles ?? 0, max = d.max_allowed || 40;
+  const appleOnWall = (W.wall ? W.wall.slot_list : []).filter((s) => s.device_id != null && (deviceById(s.device_id) || {}).provider !== 'ANDROID_TV').length;
+  const num = h('input', { type: 'number', min: 0, max, value: String(limit), class: 'wl-num', 'aria-label': 'Most tiles live at once' });
+  num.addEventListener('change', () => setLive({ max_live_tiles: Math.max(0, Math.min(max, Number(num.value) || 0)) }));
+  num.addEventListener('keydown', (e) => e.stopPropagation());
+  const step = (n) => h('button', { class: 'btn small', type: 'button', text: n > 0 ? `+${n}` : String(n), onclick: () => setLive({ max_live_tiles: Math.max(0, Math.min(max, limit + n)) }) });
+  const fps = h('select', { 'aria-label': 'Tile frames per second', onchange: (e) => setLive({ tile_fps: Number(e.target.value) }) },
+    ...[1, 2, 4, 6, 8, 10, 12, 15].map((v) => h('option', { value: String(v), text: `${v} fps`, selected: Number(w.tile_fps) === v })));
+  const c = d.computer || {}, hp = c.helpers || {};
+  const pct = (v) => (v == null ? '–' : `${Math.round(v)}%`);
+  const verdict = d.verdict || 'IDLE';
+  const tiles = (d.tiles || []).filter((t) => t.tile);
+  tiles.sort((a, b) => (a.fps ?? 99) - (b.fps ?? 99));
+  L.el.append(
+    h('div', { class: 'wl-head' }, h('b', { text: 'Live tiles' }), h('button', { class: 'btn icon quiet', type: 'button', 'aria-label': 'Close', onclick: () => toggleLoad() }, icon('close', 13))),
+    h('div', { class: 'wl-row' }, h('span', { text: 'Most live at once' }), h('div', { class: 'wl-ctl' }, step(-1), num, step(1),
+      h('button', { class: 'btn small', type: 'button', text: `All (${appleOnWall})`, title: 'Every Apple TV on this wall', onclick: () => setLive({ max_live_tiles: Math.min(max, appleOnWall) }) }))),
+    h('div', { class: 'wl-row' }, h('span', { text: 'Frames per second per tile' }), fps),
+    h('div', { class: `wl-verdict ${VERDICT[verdict] || ''}`, text: verdict === 'IDLE' ? 'No live tiles yet' : verdict }),
+    h('div', { class: 'wl-stats' },
+      stat('Live now', `${d.live_now ?? 0} / ${limit}`), stat('Target', `${d.target_fps ?? '–'} fps`),
+      stat('Average', d.average_fps != null ? `${d.average_fps} fps` : '–'), stat('Slowest', d.slowest_fps != null ? `${d.slowest_fps} fps` : '–'),
+      stat('This PC CPU', `${pct(c.cpu_percent)}${c.cpus ? ` · ${c.cpus} cores` : ''}`), stat('Memory', pct(c.memory_percent)),
+      stat('Helpers', `${hp.count ?? 0} · ${pct(hp.cpu_percent)} CPU · ${hp.memory_mb != null ? `${hp.memory_mb} MB` : '–'}`)),
+    tiles.length ? h('div', { class: 'wl-tiles' }, ...tiles.slice(0, 40).map((t) => h('div', { class: 'wl-tile' + (t.fps != null && t.fps < (d.target_fps || 0) * 0.8 ? ' slow' : '') },
+      h('span', { class: 'wl-name', text: t.name }), h('span', { class: 'mono wl-fps', text: t.fps != null ? `${t.fps} fps` : 'starting' }),
+      h('span', { class: 'mono faint', text: t.decode_ms != null ? `${t.decode_ms} ms` : '' }), h('span', { class: 'faint', text: t.gpu ? 'GPU' : t.decoder ? 'CPU' : '' })))) : null,
+    h('div', { class: 'wl-hint faint', text: 'Raise it a step at a time and give each step about 20 seconds. The limit for this computer is where the slowest tile drops well below the target or the CPU reaches 100%. Tiles over the limit show stills. The expanded view is always live.' }));
+}
+const stat = (k, v) => h('div', { class: 'wl-stat' }, h('span', { class: 'faint', text: k }), h('b', { text: v }));
+
 function wallMenu(anchor) {
   document.querySelectorAll('.wall-menu').forEach((n) => n.remove());
   const w = W.wall;
@@ -544,6 +618,7 @@ export const screenWallPage = {
     document.addEventListener('visibilitychange', onVis);
     W.offs = [on('devices', onDevices), on('favourites', () => drawPanel()), on('groups', () => { if (W.wall) draw(); })];
     try { await loadWalls(); } catch (e) { root.append(h('div', { class: 'faint', text: e.message })); }
+    checkLive();
   },
   onDevices,
   cleanup() {
@@ -552,6 +627,7 @@ export const screenWallPage = {
     W.vis = null;
     closeExpanded();
     if (W.remote) { W.remote.destroy(); W.remote = null; }
+    if (W.load) { clearTimeout(W.load.timer); W.load = null; }
     W.ctrl = false; W.panel = null;
     W.mode = false; W.edit = false;
     document.body.classList.remove('wall-edit', 'wall-mode');

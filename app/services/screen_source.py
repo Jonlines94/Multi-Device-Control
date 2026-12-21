@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import collections
 import time
 from dataclasses import asdict, dataclass, field
 from enum import Enum
@@ -349,6 +350,7 @@ class AppleLiveScreenSource(FrameSource):
         self._decoder = ""
         self._decode = {}
         self._note = ""
+        self._frame_times: "collections.deque[float]" = collections.deque(maxlen=200)   # measured tile fps
 
     def get_capabilities(self) -> ScreenCapabilities:
         from app.services import atv_bridge
@@ -365,7 +367,16 @@ class AppleLiveScreenSource(FrameSource):
     def _publish_live(self, data: bytes) -> None:
         self._live = True
         self._live_count += 1
+        self._frame_times.append(time.monotonic())
         self._publish(data)
+
+    def measured_fps(self, window: float = 5.0) -> Optional[float]:
+        """Frames actually delivered per second over the last `window` seconds (None when not live)."""
+        if not self._live:
+            return None
+        now = time.monotonic()
+        n = sum(1 for t in self._frame_times if now - t <= window)
+        return round(n / window, 1)
 
     def _run(self) -> None:
         from app.services import atv_bridge
@@ -396,10 +407,8 @@ class AppleLiveScreenSource(FrameSource):
             elif not self._tile_stills and atv_bridge.take_live_slot(self.device["id"]):
                 self._run_live_tile(same)        # LIVE WALL: this tile is live
             else:
-                started = time.time()
-                # stills; every 30 s look whether a live slot came free (then restart as a live tile)
-                keep = lambda: same() and (self._tile_stills or time.time() - started < 30   # noqa: E731
-                                           or not atv_bridge.live_slot_free())
+                # stills; as soon as a live place frees up (or the limit is raised) restart as a live tile
+                keep = lambda: same() and (self._tile_stills or not atv_bridge.live_slot_free())   # noqa: E731
                 atv_bridge.run_snap(self.device, self._publish, self._stop, keep, on_status=self._status_note)
         except atv_bridge.BridgeError as exc:
             raise nv.SourceError(str(exc)) from exc
@@ -409,8 +418,9 @@ class AppleLiveScreenSource(FrameSource):
         w = atv_bridge.wall_settings()
         self._live_count = 0
         try:
+            # keep going while this tile is still inside the limit: lowering it steps the newest live tiles down
             atv_bridge.run_video(self.device, self._publish_live, self._stop,
-                                 lambda: same() and atv_bridge.wall_settings()["wall_live"], self._status_note,
+                                 lambda: same() and atv_bridge.keep_live_slot(self.device["id"]), self._status_note,
                                  fps=w["tile_fps"], width=atv_bridge.TILE_WIDTH, log_tag="tile",
                                  request_size=atv_bridge.TILE_REQUEST_SIZE if w["request_small"] else None,
                                  on_live=self._on_live, on_info=self._on_info)
@@ -439,6 +449,7 @@ class AppleLiveScreenSource(FrameSource):
         info = super().get_stream_info() or {}
         info.update(decoder=self._decoder, gpu=atv_bridge.hardware_decoder(self._decoder), decode=self._decode)
         info.update(live=self._live, live_url=self._live_url, note=self._note, source_size=self._source_size,
+                    fps_measured=self.measured_fps(),
                     tile_live=self._live and self._quality is StreamQuality.TILE,
                     still_every_s=atv_bridge.SNAP_INTERVAL_S, stale_after_s=atv_bridge.SNAP_INTERVAL_S * 3)
         if self._live_url or self._live:
@@ -661,6 +672,11 @@ class ScreenStreamManager:
     def held_by(self, device_id: int) -> List[str]:
         with self._lock:
             return sorted(self._holders.get(device_id, {}))
+
+    def sources(self) -> Dict[int, "BaseScreenSource"]:
+        """Running sources by device id (a copy: the load readout reads their stream info)."""
+        with self._lock:
+            return {i: s for i, s in self._sources.items() if s._running}
 
     def active(self) -> List[int]:
         with self._lock:

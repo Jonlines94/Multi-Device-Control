@@ -473,11 +473,19 @@ def run_video(device: Dict[str, Any], publish: Callable[[bytes], None], stop: th
 
 
 # ------------------------------------------------------------------------------------------- live wall
+MAX_LIVE_TILES = 40          # the setting's ceiling (more than any wall shows): testing to breaking point is allowed
+_wall_cache: Dict[str, Any] = {"t": 0.0, "v": None}
+
+
 def wall_settings() -> Dict[str, Any]:
+    now = time.monotonic()
+    if _wall_cache["v"] is not None and now - _wall_cache["t"] < 1.0:      # read often by every tile: cache 1 s
+        return dict(_wall_cache["v"])
     out = dict(DEFAULT_WALL)
     out.update({k: v for k, v in (load_settings().get("wall") or {}).items() if k in DEFAULT_WALL})
-    out["max_live_tiles"] = max(0, min(int(out["max_live_tiles"]), 40))
+    out["max_live_tiles"] = max(0, min(int(out["max_live_tiles"]), MAX_LIVE_TILES))
     out["tile_fps"] = max(1.0, min(float(out["tile_fps"]), 15.0))
+    _wall_cache.update(t=now, v=dict(out))
     return out
 
 
@@ -487,11 +495,12 @@ def set_wall_settings(**changes: Any) -> Dict[str, Any]:
     wall.update({k: v for k, v in changes.items() if k in DEFAULT_WALL and v is not None})
     data["wall"] = wall
     _save_settings(data)
+    _wall_cache["v"] = None          # applies at once: still tiles promote, surplus live tiles step down
     return wall_settings()
 
 
 _slots_lock = threading.Lock()
-_live_tiles: set = set()
+_live_tiles: List[int] = []     # in the order they went live: lowering the limit steps the NEWEST ones down first
 
 
 def take_live_slot(device_id: int) -> bool:
@@ -502,13 +511,21 @@ def take_live_slot(device_id: int) -> bool:
             return True
         if not w["wall_live"] or len(_live_tiles) >= w["max_live_tiles"]:
             return False
-        _live_tiles.add(device_id)
+        _live_tiles.append(device_id)
         return True
+
+
+def keep_live_slot(device_id: int) -> bool:
+    """Still within the limit? (False once the limit is lowered below this tile's place, or live tiles are off.)"""
+    w = wall_settings()
+    with _slots_lock:
+        return bool(w["wall_live"]) and device_id in _live_tiles and _live_tiles.index(device_id) < w["max_live_tiles"]
 
 
 def free_live_slot(device_id: int) -> None:
     with _slots_lock:
-        _live_tiles.discard(device_id)
+        if device_id in _live_tiles:
+            _live_tiles.remove(device_id)
 
 
 def live_slot_free() -> bool:
@@ -520,6 +537,48 @@ def live_slot_free() -> bool:
 def live_tiles() -> List[int]:
     with _slots_lock:
         return sorted(_live_tiles)
+
+
+# ------------------------------------------------------------------------------------------- load readout
+def computer_load() -> Dict[str, Any]:
+    """This computer's CPU / memory and what the running screen helpers use (0.23.0 load readout).
+    Measured, not estimated; empty fields when psutil is not available."""
+    out: Dict[str, Any] = {"cpu_percent": None, "memory_percent": None, "cpus": os.cpu_count(),
+                           "helpers": {"count": 0, "cpu_percent": None, "memory_mb": None}}
+    try:
+        import psutil
+    except ImportError:
+        return out
+    out["cpu_percent"] = psutil.cpu_percent(interval=None)        # since the previous call (the readout polls)
+    out["memory_percent"] = psutil.virtual_memory().percent
+    cpu = mem = 0.0
+    n = 0
+    me = psutil.Process()
+    try:
+        kids = me.children(recursive=True)
+    except psutil.Error:
+        kids = []
+    for k in kids:
+        try:
+            if "bridge" not in " ".join(k.cmdline()[:2]).lower():
+                continue
+            pct = _cpu_seen.get(k.pid)
+            if pct is None:            # psutil needs two samples per process
+                _cpu_seen[k.pid] = k
+                k.cpu_percent(None)
+            else:
+                cpu += pct.cpu_percent(None)
+            mem += k.memory_info().rss / 1_048_576
+            n += 1
+        except psutil.Error:
+            continue
+    for pid in [p for p in _cpu_seen if p not in {k.pid for k in kids}]:
+        _cpu_seen.pop(pid, None)
+    out["helpers"] = {"count": n, "cpu_percent": round(cpu / max(1, os.cpu_count() or 1), 1), "memory_mb": round(mem)}
+    return out
+
+
+_cpu_seen: Dict[int, Any] = {}
 
 
 # ------------------------------------------------------------------------------------------- speed test

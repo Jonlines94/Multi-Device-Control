@@ -129,7 +129,7 @@ function bridgeBox() {
   saveW.onclick = () => busy(saveW, async () => {
     try {
       await api.post('/atv-bridge/wall', { wall_live: wl.checked, max_live_tiles: Number(maxT.value), tile_fps: Number(tfps.value), request_small: small.checked });
-      toast('Wall settings saved. Reopen the Screen Wall to apply them.', 'success'); await load();
+      toast('Wall settings saved - they apply straight away.', 'success'); await load();
     } catch (e) { toast(e.message, 'error'); }
   });
   box.append(h('div', { class: 'field' }, h('label', { text: 'Screen Wall (all Apple TVs on Apple TV live)' }),

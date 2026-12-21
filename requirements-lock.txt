@@ -28,6 +28,7 @@ opentelemetry-api==1.45.0
 propcache==0.5.4
 protobuf==7.36.2
 proxy_tools==0.1.0
+psutil==7.2.2
 pyatv==0.18.0
 pycparser==3.0
 pydantic==2.13.5
@@ -47,8 +48,8 @@ srptools==1.0.1
 starlette==1.7.0
 tabulate==0.10.0
 tinytag==2.3.2
-typing_extensions==4.16.0
 typing-inspection==0.4.4
+typing_extensions==4.16.0
 urllib3==2.8.0
 uvicorn==0.54.0
 yarl==1.25.1

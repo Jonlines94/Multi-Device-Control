@@ -140,8 +140,8 @@ async def pair_cancel(session_id: str):
 @router.post("/wall")
 async def wall(body: WallBody):
     _need("screenwall.edit")
-    if body.max_live_tiles is not None and not 0 <= body.max_live_tiles <= 40:
-        raise ApiError(422, "BAD_REQUEST", "LIVE TILES MUST BE 0 TO 40")
+    if body.max_live_tiles is not None and not 0 <= body.max_live_tiles <= ab.MAX_LIVE_TILES:
+        raise ApiError(422, "BAD_REQUEST", f"LIVE TILES MUST BE 0 TO {ab.MAX_LIVE_TILES}")
     if body.tile_fps is not None and not 1 <= body.tile_fps <= 15:
         raise ApiError(422, "BAD_REQUEST", "TILE FRAME RATE MUST BE 1 TO 15")
     w = ab.set_wall_settings(**body.model_dump())
@@ -155,3 +155,37 @@ async def bench():
         return await asyncio.to_thread(ab.bench, ab.TILE_WIDTH, ab.wall_settings()["tile_fps"])
     except ab.BridgeError as exc:
         raise ApiError(409, "BRIDGE", str(exc)) from None
+
+
+@router.get("/load")
+async def load(request: Request):
+    """LOAD READOUT (0.23.0) for testing how many live tiles this computer carries: every live Apple TV tile's
+    measured frame rate and decode time against the target, plus this computer's CPU / memory and the helpers'."""
+    _need("screenwall.view")
+    w = ab.wall_settings()
+    db = db_of(request)
+    tiles = []
+    for did, src in ss.manager.sources().items():
+        if not isinstance(src, ss.AppleLiveScreenSource):
+            continue
+        info = src.get_stream_info() or {}
+        dec = info.get("decode") or {}
+        row = db.get_device(did) or {}
+        tiles.append({"device_id": did, "name": row.get("room_name") or str(did), "live": bool(info.get("live")),
+                      "tile": bool(info.get("tile_live")), "fps": info.get("fps_measured"),
+                      "decode_ms": dec.get("decode_ms"), "convert_ms": dec.get("convert_ms"),
+                      "backlog_max": dec.get("backlog_max"), "errors": dec.get("errors"),
+                      "decoder": info.get("decoder"), "gpu": info.get("gpu"), "state": info.get("state")})
+    live = [t for t in tiles if t["tile"] and t["fps"] is not None]
+    fps = [t["fps"] for t in live]
+    target = float(w["tile_fps"])
+    verdict = "IDLE"
+    if live:
+        slow = sum(1 for f in fps if f < target * 0.8)
+        verdict = "OK" if slow == 0 else ("STRUGGLING" if slow <= len(live) // 3 else "OVERLOADED")
+    comp = await asyncio.to_thread(ab.computer_load)
+    if comp.get("cpu_percent") is not None and comp["cpu_percent"] >= 95 and verdict == "OK":
+        verdict = "AT LIMIT"
+    return {"wall": w, "max_allowed": ab.MAX_LIVE_TILES, "live_now": len(ab.live_tiles()), "target_fps": target,
+            "average_fps": round(sum(fps) / len(fps), 1) if fps else None, "slowest_fps": min(fps) if fps else None,
+            "verdict": verdict, "tiles": sorted(tiles, key=lambda t: (not t["tile"], t["name"])), "computer": comp}

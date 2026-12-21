@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.23.0 - Live tiles: no fixed ceiling, changes apply at once, load readout
+* **A Live button on the Screen Wall.** It shows how many Apple TV tiles may play live at once ("Live 9") and
+  opens a panel to change it: -1 / +1, type any number from 0 to 40, or **All** (every Apple TV on the wall). The
+  frame rate per tile can be changed there too.
+* **Changes apply at once.** Raising the number turns still tiles live within a few seconds (they used to wait up
+  to 30 seconds, which looked like the wall was stuck at the old number). Lowering it steps the most recently
+  started live tiles back to stills. Nothing needs reopening.
+* **Load readout, for finding this computer's limit.** While the panel is open it shows every live tile's
+  measured frame rate and decode time (the slowest first, below-target tiles highlighted), the average and
+  slowest against the target, this computer's CPU and memory, and how much CPU and memory the screen helpers use.
+  It labels the result OK, STRUGGLING, AT LIMIT or OVERLOADED. Raise the number a step at a time, give each step
+  about 20 seconds, and the limit is where the slowest tile falls well below the target or the CPU reaches 100%.
+* New dependency: psutil (CPU / memory figures).
+
 ## 0.22.0 - Google TV: the full remote, power, live status
 * **The whole Google TV remote.** Besides the arrows, OK, Back and Home, Google TVs now take Play / pause, Volume
   up / down, Mute, and under **More keys**: previous, rewind, stop, fast forward, next, channel up / down, Guide,
