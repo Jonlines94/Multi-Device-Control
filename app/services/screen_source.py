@@ -528,7 +528,8 @@ class GoogleAdbScreenSource(FrameSource):
         self._restarts = n - 1
 
     def _set_method(self, m: str) -> None:
-        self._method = m
+        self._method, _, why = m.partition(":")
+        self._method_why = why or None
 
     def _run(self) -> None:
         from app.services import atv_bridge, google_adb
@@ -579,7 +580,7 @@ class GoogleAdbScreenSource(FrameSource):
         from app.services import google_adb
         info = super().get_stream_info() or {}
         info.update(live=self._live, note=self._note, fps_measured=self.measured_fps(), restarts=self._restarts,
-                    method=getattr(self, "_method", None), platform="google",
+                    method=getattr(self, "_method", None), method_why=getattr(self, "_method_why", None), platform="google",
                     tile_live=self._live and self._quality is StreamQuality.TILE,
                     still_every_s=google_adb.SNAP_INTERVAL_S, stale_after_s=google_adb.SNAP_INTERVAL_S * 3)
         if self._live:

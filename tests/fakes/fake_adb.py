@@ -73,6 +73,8 @@ elif cmd == "shell" and "app_process" in a:
     srv = socket.socket(); srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv.bind(("127.0.0.1", port)); srv.listen(1)
     conn, _ = srv.accept()
+    import time as _time
+    _time.sleep(float(os.environ.get("FAKE_SCRCPY_DELAY", "0")))   # a real TV's encoder takes a moment to start
     ff = os.environ["FAKE_ADB_FFMPEG"]
     p = subprocess.Popen([ff, "-hide_banner", "-loglevel", "error", "-re", "-f", "lavfi", "-i", "testsrc=size=640x360:rate=15",
                           "-t", os.environ.get("FAKE_ADB_SECONDS", "2"), "-c:v", "libx264", "-preset", "ultrafast",

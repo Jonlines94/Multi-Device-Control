@@ -584,23 +584,38 @@ def scrcpy_commands(adb: str, serial: str, version: str, scid: str, max_size: in
             f"video_bit_rate={int(bitrate)}"]
 
 
-def _connect_stream(port: int, stop: threading.Event, server: subprocess.Popen, wait_s: float = 10.0):
-    """Connect to the forwarded tunnel. Until the server listens, adb accepts and closes at once: retried."""
+def _connect_stream(port: int, stop: threading.Event, server: subprocess.Popen, wait_s: float = 15.0):
+    """Connect to the forwarded tunnel and wait for the first video bytes.
+    Until the server listens, adb accepts and closes AT ONCE (recv -> b""): reconnect. Once connected, STAY connected
+    while the TV's encoder starts (it can take seconds) - the server takes only one video connection, so hanging up
+    on a slow first frame would kill it (the 0.27.3 bug)."""
     import socket
     end = time.monotonic() + wait_s
     while time.monotonic() < end and not stop.is_set():
         if server.poll() is not None:
             return None, b""
         so = socket.socket()
-        so.settimeout(1.5)
+        so.settimeout(1.0)
         try:
             so.connect(("127.0.0.1", port))
-            first = so.recv(65536)
+        except OSError:
+            so.close()
+            time.sleep(0.15)
+            continue
+        while time.monotonic() < end and not stop.is_set():
+            try:
+                first = so.recv(65536)
+            except socket.timeout:
+                if server.poll() is not None:
+                    so.close()
+                    return None, b""
+                continue                                   # connected: the encoder is still starting
+            except OSError:
+                first = b""
             if first:
                 so.settimeout(None)
                 return so, first
-        except OSError:
-            pass
+            break                                          # closed straight away: the server is not listening yet
         so.close()
         time.sleep(0.15)
     return None, b""
@@ -720,6 +735,8 @@ def iter_live_best(device: Dict[str, Any], fps: float, width: int, stop: threadi
             except AdbError as exc:
                 if runs == 1 and got == 0:
                     log.warning("scrcpy server did not start (%s) - Android screenrecord instead", exc)
+                    if on_method:
+                        on_method("screenrecord:" + str(exc)[:160])
                     break
                 raise
             if stop.is_set() or not keep():
@@ -733,6 +750,6 @@ def iter_live_best(device: Dict[str, Any], fps: float, width: int, stop: threadi
             return
         if stop.is_set() or not keep():
             return
-    if on_method:
-        on_method("screenrecord")
+    if on_method and not scrcpy_server():
+        on_method("screenrecord:SCRCPY SERVER IS NOT IN THIS INSTALL")
     yield from iter_live(device, fps, width, stop, keep, expanded, on_restart)

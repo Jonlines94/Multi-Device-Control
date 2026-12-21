@@ -239,7 +239,8 @@ def test_falls_back_to_screenrecord_when_scrcpy_cannot_start(scrcpy, monkeypatch
     stop, methods = threading.Event(), []
     f = next(ga.iter_live_best(TV, 6, 320, stop, on_method=methods.append))
     stop.set()
-    assert f[:2] == b"\xff\xd8" and methods == ["scrcpy", "screenrecord"]
+    assert f[:2] == b"\xff\xd8" and methods[0] == "scrcpy" and methods[1].startswith("screenrecord:")
+    assert "SCREEN SERVER DID NOT START" in methods[1]
 
 
 def test_bundled_scrcpy_server_sits_next_to_adb(tmp_path, monkeypatch):
@@ -250,3 +251,15 @@ def test_bundled_scrcpy_server_sits_next_to_adb(tmp_path, monkeypatch):
     assert ga.scrcpy_server() == (str(d / "scrcpy-server"), "3.3.4")
     (d / "scrcpy-server.version").write_text("garbage")
     assert ga.scrcpy_server() is None
+
+
+def test_scrcpy_waits_for_a_slow_encoder_instead_of_hanging_up(scrcpy, monkeypatch):
+    """0.27.3 bug: the app hung up when the first picture took over 1.5 s, which killed the server (one video
+    connection only) and fell back to screenrecord."""
+    ga.pair(TV, 37001, "123456", connect_port=41234, wifi_ip=WIFI)
+    monkeypatch.setenv("FAKE_SCRCPY_DELAY", "3.5")
+    monkeypatch.setenv("FAKE_ADB_SECONDS", "2")
+    stop, methods = threading.Event(), []
+    f = next(ga.iter_live_best(TV, 6, 320, stop, on_method=methods.append))
+    stop.set()
+    assert f[:2] == b"\xff\xd8" and methods == ["scrcpy"]

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.27.4 - Google TV live view really uses the fast route
+* Fixed: on a real Google TV the fast live picture (scrcpy's screen server) never started and the slow fallback
+  (screenrecord) was used instead. The app hung up if the TV's video encoder took more than 1.5 seconds to send
+  its first picture, and the server accepts only one video connection, so hanging up stopped it. The app now
+  stays connected while the encoder starts and only reconnects when the line is actually closed.
+* If the fallback is ever used, the big view now says why, after "SCREENRECORD".
+
 ## 0.27.3 - Google TV live view through scrcpy's screen server
 * **Smooth, low-delay Google TV live picture.** The live view now uses scrcpy's screen server (the open-source,
   Apache-2.0 engine behind the scrcpy mirror), the standard way to stream an Android screen over ADB. It is copied

@@ -123,7 +123,7 @@ export function openExpanded(deviceId, { onClose } = {}) {
           if (img.dataset.mode !== 'mjpeg') { img.dataset.mode = 'mjpeg'; img.src = `/api/screen-sources/${deviceId}/mjpeg?t=${Date.now()}`; }
           if (wait) wait.remove();
           const who = m.source === 'google_adb' ? 'GOOGLE TV LIVE' : 'APPLE TV LIVE';
-          tag.textContent = m.state === 'ERROR' && m.error ? m.error : `${who} · ${m.width}×${m.height} · ${m.fps} FPS${m.decoder ? (m.gpu ? ' · GPU' : ' · CPU') : ''}${m.method === 'screenrecord' ? ' · SCREENRECORD' : ''}`;
+          tag.textContent = m.state === 'ERROR' && m.error ? m.error : `${who} · ${m.width}×${m.height} · ${m.fps} FPS${m.decoder ? (m.gpu ? ' · GPU' : ' · CPU') : ''}${m.method === 'screenrecord' ? ' · SCREENRECORD' + (m.method_why ? ` (${m.method_why})` : '') : ''}`;
           return;
         }
         if (img && img.dataset.mode === 'mjpeg') { img.dataset.mode = ''; X.seq = null; }
