@@ -269,7 +269,12 @@ jobs:
             echo "::warning::Apple Developer secrets are not set - the Mac app is NOT signed or notarised (macOS will block the first open)."
             ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
             mkdir -p dmg && cp -R "$APP" dmg/ && ln -s /Applications dmg/Applications
-            hdiutil create -volname "Fleet Controller $V" -srcfolder dmg -ov -format UDZO "$DMG"
+            # hdiutil on the hosted Intel Macs sometimes fails with "Resource busy": wait and try again
+            for i in 1 2 3 4 5; do
+              hdiutil create -volname "Fleet Controller $V" -srcfolder dmg -ov -format UDZO "$DMG" && break
+              [ "$i" = 5 ] && exit 1
+              echo "hdiutil failed (attempt $i) - retrying in 15 s"; sleep 15
+            done
           fi
           cd out
           for f in *.zip *.dmg; do shasum -a 256 "$f" > "$f.sha256"; done
