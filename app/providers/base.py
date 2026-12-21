@@ -91,7 +91,7 @@ _CAPS: Dict[str, Dict[str, Dict[str, Any]]] = {
         Capability.CURRENT_APP.value: cap(False, "tvOS does not report the foreground app over Companion"),
         Capability.PAIRING.value: cap(True),
         Capability.RECONNECT.value: cap(True),
-        Capability.VOLUME.value: cap(False, "not implemented in this build"),
+        Capability.VOLUME.value: cap(True, "volume up / down keys (sent on to the TV or amplifier over HDMI-CEC where the Apple TV controls volume); no mute"),
         Capability.DEVICE_CODE_READ.value: cap(False, "the controller cannot read a code from the TV screen"),
     },
     ANDROID_TV: {
@@ -112,7 +112,9 @@ _CAPS: Dict[str, Dict[str, Dict[str, Any]]] = {
 # generic keys each platform implements today
 _KEYS: Dict[str, frozenset] = {
     APPLE_TV: frozenset({"UP", "DOWN", "LEFT", "RIGHT", "SELECT", "BACK", "HOME", "PLAY", "PAUSE",
-                         "PLAY_PAUSE", "MENU", "STOP", "TOP_MENU", "HOME_HOLD"}),
+                         "PLAY_PAUSE", "MENU", "STOP", "TOP_MENU", "HOME_HOLD",
+                         "VOLUME_UP", "VOLUME_DOWN", "NEXT", "PREVIOUS", "REWIND", "FAST_FORWARD",
+                         "CHANNEL_UP", "CHANNEL_DOWN"}),
     ANDROID_TV: frozenset({"UP", "DOWN", "LEFT", "RIGHT", "SELECT", "BACK", "HOME", "PLAY", "PAUSE", "PLAY_PAUSE",
                            "STOP", "MENU", "VOLUME_UP", "VOLUME_DOWN", "MUTE", "POWER", "REWIND", "FAST_FORWARD",
                            "NEXT", "PREVIOUS", "CHANNEL_UP", "CHANNEL_DOWN", "SETTINGS", "TV_INFO", "GUIDE",

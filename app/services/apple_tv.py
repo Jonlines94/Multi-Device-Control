@@ -104,6 +104,10 @@ APPLE_KEY_METHODS = {
     "UP": "up", "DOWN": "down", "LEFT": "left", "RIGHT": "right", "SELECT": "select",
     "BACK": "menu", "HOME": "home", "PLAY": "play", "PAUSE": "pause", "PLAY_PAUSE": "play_pause",
     "MENU": "menu", "STOP": "stop", "TOP_MENU": "top_menu", "HOME_HOLD": "home_hold",
+    # 0.26.0: pyatv RemoteControl has these too. Volume goes to the TV / amplifier over HDMI-CEC (or the Apple TV's
+    # own volume for AirPlay speakers) - it only does something where the Apple TV controls volume.
+    "VOLUME_UP": "volume_up", "VOLUME_DOWN": "volume_down", "NEXT": "next", "PREVIOUS": "previous",
+    "REWIND": "skip_backward", "FAST_FORWARD": "skip_forward", "CHANNEL_UP": "channel_up", "CHANNEL_DOWN": "channel_down",
 }
 REMOTE_METHODS = sorted(set(APPLE_KEY_METHODS.values()) | {"wakeup", "suspend"})
 

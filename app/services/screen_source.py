@@ -318,7 +318,7 @@ class AppleTVScreenSource(FrameSource):
     def get_capabilities(self) -> ScreenCapabilities:
         if not self._selected():
             return ScreenCapabilities(mode=SourceMode.METADATA_ONLY, source=self.name,
-                                      reason="NATIVE CAPTURE NOT PROVEN ON HARDWARE - USE THE SCREEN CAPTURE LAB")
+                                      reason="NATIVE CAPTURE NOT PROVEN ON HARDWARE - USE SCREEN SETUP")
         from app.services import apple_capture
         ok, why = apple_capture.available()
         if not ok:
@@ -527,7 +527,8 @@ def unregister_source(provider: str, default: Optional[Callable] = None) -> None
 
 
 def source_for_device(device: Dict[str, Any]) -> BaseScreenSource:
-    """The per-device SCREEN SOURCE mapping decides; AUTO (or no mapping) means the platform's own source."""
+    """The per-device SCREEN SOURCE mapping decides; AUTO (or no mapping) means the platform's own source - for an
+    Apple TV paired with the Screen Bridge that is Apple TV live."""
     mode = _cfg(device).get("mode", "AUTO")
     if mode in ("NETWORK_VIDEO", "EXTERNAL_AV"):
         return NetworkVideoScreenSource(device)
@@ -554,6 +555,12 @@ def source_for_device(device: Dict[str, Any]) -> BaseScreenSource:
             src.REASON = "APPLE NATIVE IS FOR APPLE TV DEVICES ONLY"
             return src
         return AppleTVScreenSource(device)
+    if mode == "AUTO" and (device.get("provider") or APPLE_TV) == APPLE_TV:
+        # 0.26.0: AUTO uses the proven Apple TV live route as soon as this Apple TV is paired for screen view
+        # (no per-device "Apple TV live" setting needed); until then the wall shows its name card as before
+        from app.services import atv_bridge
+        if atv_bridge.ready(device)[0]:
+            return AppleLiveScreenSource(device)
     if factory is None:
         return BaseScreenSource(device)
     return factory(device)

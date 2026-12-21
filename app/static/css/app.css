@@ -1638,3 +1638,14 @@ body.wall-mode .wtile.empty { border-color: #14171b; }
 .alib-adv summary { font-size: 11px; color: var(--dim); cursor: pointer; }
 .alib-adv[open] { grid-column: 1 / -1; padding: 4px 0 4px 28px; }
 .alib-adv .sm { font-size: 11px; }
+
+/* 0.26.0 Apple TV screen view - every device */
+.atv-fleet .atvf-list { display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+.atvf-row { display: grid; grid-template-columns: minmax(160px, 1fr) 120px 14px 90px 150px; gap: 10px; align-items: center; padding: 6px 2px; border-bottom: 1px solid var(--line); }
+.atvf-row.active { background: var(--field); }
+.atvf-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.atvf-pair { grid-column: 1 / -1; display: flex; gap: 8px; align-items: center; padding: 6px 0 4px; flex-wrap: wrap; }
+.lab-pill { font-size: 11px; padding: 2px 8px; border-radius: 10px; background: var(--field); text-align: center; }
+.lab-pill.ok { color: var(--green, #3fb950); } .lab-pill.warn { color: var(--amber, #d29922); } .lab-pill.bad { color: var(--red, #f85149); }
+
+.wnp-setup { margin-top: 6px; font-size: 11px; color: var(--accent); text-decoration: underline; pointer-events: auto; }

@@ -177,6 +177,14 @@ class FakeATV:
             async def stop(self): await self._k("stop")
             async def top_menu(self): await self._k("top_menu")
             async def home_hold(self): await self._k("home_hold")
+            async def volume_up(self): await self._k("volume_up")
+            async def volume_down(self): await self._k("volume_down")
+            async def next(self): await self._k("next")
+            async def previous(self): await self._k("previous")
+            async def skip_backward(self, time_interval=0.0): await self._k("skip_backward")
+            async def skip_forward(self, time_interval=0.0): await self._k("skip_forward")
+            async def channel_up(self): await self._k("channel_up")
+            async def channel_down(self): await self._k("channel_down")
 
         class Apps:
             async def app_list(self):

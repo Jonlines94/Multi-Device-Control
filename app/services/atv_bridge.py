@@ -358,9 +358,9 @@ def ready(device: Dict[str, Any]) -> Tuple[bool, str]:
         return False, why
     mine = device_pairing(int(device["id"]))
     if not mine:
-        return False, "PAIR THIS APPLE TV FOR SCREEN VIEW (SCREEN CAPTURE LAB)"
+        return False, "PAIR THIS APPLE TV FOR SCREEN VIEW (SCREEN SETUP)"
     if pairing_replaced(int(device["id"])):
-        return False, "PAIR THIS APPLE TV AGAIN FOR SCREEN VIEW - ITS PAIRING WAS REPLACED (SCREEN CAPTURE LAB)"
+        return False, "PAIR THIS APPLE TV AGAIN FOR SCREEN VIEW - ITS PAIRING WAS REPLACED (SCREEN SETUP)"
     ddi = current_ddi()
     if not ddi["ok"]:
         return False, ddi["reason"]

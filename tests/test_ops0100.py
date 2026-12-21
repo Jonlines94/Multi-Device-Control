@@ -581,7 +581,7 @@ def test_formal_capabilities_per_provider():
     assert {"REMOTE_CONTROL", "APP_LAUNCH", "TEXT_INPUT", "PAIRING", "RECONNECT", "VOLUME", "DEVICE_CODE_READ", "POWER_CONTROL", "CURRENT_APP"} <= names
     a, g = capabilities_for(APPLE_TV), capabilities_for(ANDROID_TV)
     assert set(a) == names == set(g)
-    assert a["TEXT_INPUT"]["supported"] and g["TEXT_INPUT"]["supported"] and not a["VOLUME"]["supported"]
+    assert a["TEXT_INPUT"]["supported"] and g["TEXT_INPUT"]["supported"] and a["VOLUME"]["supported"] and g["VOLUME"]["supported"]   # 0.26.0: Apple TV volume keys
 
 
 def test_unsupported_actions_are_refused_cleanly_not_crashed(env):

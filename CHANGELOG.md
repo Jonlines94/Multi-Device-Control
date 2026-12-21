@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.26.0 - Apple TV: live by default once paired, pair them all from one page; easier to find your way
+* **Apple TVs show live on the wall without a per-device setting.** A device whose screen source is Auto (the
+  default) now uses Apple TV live as soon as that Apple TV is paired for screen view. Before, every Apple TV had to
+  be switched to "Apple TV live" by hand.
+* **Screen setup in the sidebar** (it was the Screen Capture Lab, reachable only through links). Opened without a
+  device it lists **every Apple TV with its screen view state** (Ready / Not paired / Pair again / Not ready) and a
+  **Pair all unpaired** button that goes through them one after another: each shows a PIN on its TV, you type it,
+  and the next one starts. "Stop after this one" ends the run; a failed one can be retried or skipped. Choosing a
+  device still opens its source settings and tests.
+* **Tiles say how to get a picture.** A tile with no picture now has a link: "Pair for screen view" (Apple TV) or
+  "Add an encoder stream" (Google TV).
+* **Apple TV volume and more keys.** Volume up / down (passed on to the TV or amplifier over HDMI-CEC where the
+  Apple TV controls volume), next, previous, skip back / forward and channel up / down now work on Apple TVs from
+  every remote, including the wall remote. Apple TVs have no mute key.
+* Fixed: the Diagnostics page logged server errors for simulated Google TVs (the keyboard checks now say they need
+  a real Google TV).
+* #/devices opens the Devices page (it used to fall back to the Overview).
+
 ## 0.25.0 - UDP / RTP multicast screen source (IPTV encoders, ZeeVee)
 * **New screen source type: UDP / RTP multicast.** IPTV encoder-modulators such as the ZeeVee HDb2880i send each
   HDMI input as an MPEG transport stream over UDP (multicast or unicast, MPEG-2 or H.264, about 20 Mbps for

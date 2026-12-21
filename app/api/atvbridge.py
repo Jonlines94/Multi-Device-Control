@@ -189,3 +189,26 @@ async def load(request: Request):
     return {"wall": w, "max_allowed": ab.MAX_LIVE_TILES, "live_now": len(ab.live_tiles()), "target_fps": target,
             "average_fps": round(sum(fps) / len(fps), 1) if fps else None, "slowest_fps": min(fps) if fps else None,
             "verdict": verdict, "tiles": sorted(tiles, key=lambda t: (not t["tile"], t["name"])), "computer": comp}
+
+
+@router.get("/devices")
+async def devices(request: Request):
+    """SCREEN VIEW OVERVIEW (0.26.0): every Apple TV with whether it can show its screen yet, and why not, so they can
+    be paired one after another from one page instead of one by one in the Screen Capture Lab."""
+    _need("screenwall.view")
+    ok, why = ab.available()
+    ddi = ab.current_ddi()
+    out = []
+    for d in db_of(request).list_devices():
+        if (d.get("provider") or "APPLE_TV") != "APPLE_TV" or (d.get("lifecycle") or "ACTIVE") != "ACTIVE":
+            continue
+        p = ab.device_pairing(int(d["id"]))
+        replaced = ab.pairing_replaced(int(d["id"]))
+        ready, reason = ab.ready(d)
+        state = "READY" if ready else ("PAIR_AGAIN" if replaced else ("NOT_PAIRED" if not p else "NOT_READY"))
+        out.append({"id": d["id"], "name": d.get("room_name"), "ip": d.get("ip"), "status": d.get("status"),
+                    "location": d.get("location_path"), "state": state, "reason": reason,
+                    "paired_at": (p or {}).get("paired_at"), "on_wall_live": d["id"] in ab.live_tiles()})
+    out.sort(key=lambda x: (x["state"] == "READY", str(x["name"] or "").lower()))
+    return {"available": ok, "reason": why, "ddi": ddi, "devices": out,
+            "counts": {k: sum(1 for x in out if x["state"] == k) for k in ("READY", "NOT_PAIRED", "PAIR_AGAIN", "NOT_READY")}}

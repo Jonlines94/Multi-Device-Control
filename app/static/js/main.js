@@ -28,11 +28,12 @@ import './palette.js';
 // (The Netflix test page is Apple TV specific; it stays reachable at #/netflix from Applications.)
 const NAV = [
   [dashboardPage, 'Overview', 'overview'], [fleetPage, 'Devices', 'devices'], [locationsPage, 'Locations', 'locations'], [discoveryPage, 'Discovery', 'discovery'],
-  [commissioningPage, 'Commissioning', 'commissioning'], [groupsPage, 'Groups', 'groups'], [controlPage, 'Control', 'control'], [screenWallPage, 'Screen Wall', 'screenwall'], [appsPage, 'Applications', 'applications'], [accountsPage, 'Accounts', 'accounts'],
+  [commissioningPage, 'Commissioning', 'commissioning'], [groupsPage, 'Groups', 'groups'], [controlPage, 'Control', 'control'], [screenWallPage, 'Screen Wall', 'screenwall'], [screenLabPage, 'Screen setup', 'pair'], [appsPage, 'Applications', 'applications'], [accountsPage, 'Accounts', 'accounts'],
   'sep', [activityPage, 'Activity', 'activity'], [diagnosticsPage, 'Diagnostics', 'diagnostics'], [settingsPage, 'Settings', 'settings'],
 ];
 const pages = NAV.filter((n) => n !== 'sep').map((n) => n[0]);
-const byId = Object.fromEntries([...pages, wizardPage, netflixPage, aboutPage, screenLabPage].map((p) => [p.id, p]));
+const byId = Object.fromEntries([...pages, wizardPage, netflixPage, aboutPage].map((p) => [p.id, p]));
+byId.devices = fleetPage;     // #/devices is what people type for the Devices page (its own id is 'fleet')
 let current = null;
 
 function renderNav() {

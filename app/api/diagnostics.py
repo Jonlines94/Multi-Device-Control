@@ -139,6 +139,8 @@ async def ime_diagnostics(device_id: int, request: Request, since: int = 0):
     row, device = device_or_404(request, device_id)
     if device.provider != ANDROID_TV:
         return {"ok": False, "code": "UNSUPPORTED", "message": "THIS DIAGNOSTIC IS FOR GOOGLE TV"}
+    if not hasattr(device, "ime_log"):      # a simulated Google TV has no real keyboard channel to report on
+        return {"ok": False, "code": "UNSUPPORTED", "message": "THIS DIAGNOSTIC NEEDS A REAL GOOGLE TV"}
     return _ime_report(request, row, device, since)
 
 
@@ -255,6 +257,8 @@ async def ime_transport(device_id: int, request: Request):
     """GOOGLE TV TEXT TRANSPORT TEST matrix (engineering): session / IME state / target / counters and one row per method."""
     from app.providers import android_transport
     row, device = _transport_device(request, device_id)
+    if not hasattr(device, "ime_log"):
+        return {"ok": False, "code": "UNSUPPORTED", "message": "THIS DIAGNOSTIC NEEDS A REAL GOOGLE TV"}
     return {"ok": True, "code": "OK", **android_transport.matrix(device)}
 
 

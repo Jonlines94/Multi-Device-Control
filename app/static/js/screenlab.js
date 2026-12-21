@@ -16,7 +16,11 @@ const hashId = () => Number((location.hash.split('/')[2] || '').split('?')[0]) |
 const lastRun = (m) => [...L.runs].reverse().find((r) => r.method === m);
 
 async function load() {
-  if (!L.id) { L.data = null; L.runs = []; return draw(); }
+  if (!L.id) {
+    L.data = null; L.runs = [];
+    try { L.fleet = await api.get('/atv-bridge/devices'); } catch (e) { L.fleet = null; }
+    return draw();
+  }
   try {
     L.data = await api.get(`/screen-lab/methods?device_id=${L.id}`);
     L.runs = L.data.runs || [];
@@ -279,19 +283,109 @@ function methodsTable() {
 function draw() {
   const root = L.root; if (!root) return;
   clear(root);
-  root.append(h('div', { class: 'lab-sec' }, h('h3', { text: 'Screen capture lab' }),
+  root.append(h('div', { class: 'lab-sec' }, h('h3', { text: 'Screen setup for one device' }),
     h('div', { class: 'field' }, h('label', { text: 'Device' }), deviceSelect()),
-    h('div', { class: 'hint faint', text: 'A frame is PASS only when you confirm it matches what the physical device shows. Protected video may be black. That is expected.' })));
-  if (!L.id || !L.data) return;
+    h('div', { class: 'hint faint', text: L.id ? 'A frame is PASS only when you confirm it matches what the physical device shows. Protected video may be black. That is expected.'
+      : 'Choose a device to set its screen source (for example an encoder stream for a Google TV) and test it. Apple TVs are paired for screen view in the list below.' })));
+  if (!L.id) { if (L.fleet) root.append(fleetBox()); return; }
+  if (!L.data) return;
   root.append(h('div', { class: 'lab-grid' }, h('div', {}, sourceForm()), h('div', {}, frameBox())), methodsTable());
 }
 
+// ------------------------------------------------------------- Apple TV screen view, every device (0.26.0) ----
+// One list of every Apple TV and whether it can show its screen yet. "Pair all unpaired" walks through them one
+// after another: each one shows a PIN on its TV, you type it here, and the next starts. Once paired, an Apple TV on
+// AUTO shows live on the Screen Wall with no further setting.
+const FSTATE = { READY: ['Ready', 'ok'], NOT_PAIRED: ['Not paired', 'warn'], PAIR_AGAIN: ['Pair again', 'bad'], NOT_READY: ['Not ready', 'warn'] };
+function fleetBox() {
+  const f = L.fleet, Q = (L.queue = L.queue || { ids: [], cur: null, sess: null, done: 0 });
+  const box = h('div', { class: 'lab-sec atv-fleet' });
+  const c = f.counts || {};
+  box.append(h('h3', { text: 'Apple TV screen view' }),
+    h('div', { class: 'hint faint', text: `${c.READY || 0} ready · ${(c.NOT_PAIRED || 0) + (c.PAIR_AGAIN || 0)} to pair · ${c.NOT_READY || 0} not ready. A paired Apple TV shows live on the Screen Wall by itself (source Auto).` }));
+  if (!f.available) { box.append(h('div', { class: 'lab-status bad', text: f.reason })); return box; }
+  if (!f.ddi || !f.ddi.ok) {
+    box.append(h('div', { class: 'lab-status warn', text: `Apple's tvOS developer image is not set up yet: ${(f.ddi && f.ddi.reason) || 'choose it once'}. Open any Apple TV below (Open) and choose the tvOS_DDI folder - it is needed once for all of them.` }));
+  }
+  const todo = f.devices.filter((d) => ['NOT_PAIRED', 'PAIR_AGAIN'].includes(d.state) && String(d.status).toLowerCase() === 'online');
+  const allBtn = h('button', { class: 'btn primary', type: 'button', disabled: !todo.length || !f.ddi?.ok || !!Q.cur, text: todo.length ? `Pair all unpaired (${todo.length})` : 'Nothing to pair' });
+  allBtn.onclick = () => { Q.ids = todo.map((d) => d.id); Q.done = 0; nextInQueue(); };
+  const stopBtn = Q.cur ? h('button', { class: 'btn', type: 'button', text: 'Stop after this one', onclick: () => { Q.ids = []; draw(); } }) : null;
+  box.append(h('div', { class: 'row', style: 'gap:8px;margin:8px 0' }, allBtn, stopBtn,
+    Q.cur || Q.done ? h('span', { class: 'faint', text: `${Q.done} paired${Q.ids.length ? ` · ${Q.ids.length} still to go` : ''}` }) : null));
+  const rows = f.devices.map((d) => {
+    const [word, cls] = FSTATE[d.state] || [d.state, ''];
+    const online = String(d.status).toLowerCase() === 'online';
+    const active = Q.cur === d.id;
+    const pairBtn = h('button', { class: 'btn small', type: 'button', disabled: !online || !!Q.cur || !f.ddi?.ok, text: d.state === 'READY' ? 'Pair again' : 'Pair' });
+    pairBtn.onclick = () => { Q.ids = []; Q.done = 0; startQueuePair(d.id); };
+    const row = h('div', { class: 'atvf-row' + (active ? ' active' : '') },
+      h('span', { class: 'atvf-name', text: d.name, title: d.location || '' }),
+      h('span', { class: 'mono faint', text: d.ip || '-' }),
+      h('span', { class: `dot ${online ? 'green' : 'grey'}`, title: online ? 'Online' : 'Offline' }),
+      h('span', { class: `lab-pill ${cls}`, text: word, title: d.reason || '' }),
+      h('span', { class: 'row', style: 'gap:4px;justify-content:flex-end' }, pairBtn,
+        h('a', { class: 'btn small quiet', href: `#/screenlab/${d.id}`, text: 'Open', onclick: () => { L.id = d.id; setTimeout(load, 0); } })));
+    if (active && Q.sess) row.append(queueArea(d));
+    return row;
+  });
+  box.append(h('div', { class: 'atvf-list' }, ...rows));
+  return box;
+}
+function queueArea(d) {
+  const Q = L.queue, s = Q.sess || {};
+  const area = h('div', { class: 'atvf-pair' });
+  if (s.state === 'NEED_PIN') {
+    const pin = h('input', { type: 'text', inputmode: 'numeric', placeholder: `PIN on ${d.name}`, autocomplete: 'off', style: 'max-width:160px' });
+    const send = h('button', { class: 'btn small primary', type: 'button', text: 'Pair' });
+    send.onclick = () => busy(send, async () => { try { Q.sess = await api.post(`/atv-bridge/pair/${s.session}/pin`, { pin: pin.value }); draw(); } catch (e) { toast(e.message, 'error'); } });
+    pin.onkeydown = (e) => { if (e.key === 'Enter') send.click(); };
+    area.append(h('span', { text: 'Type the PIN shown on this Apple TV:' }), pin, send);
+    setTimeout(() => pin.focus(), 30);
+  } else if (s.state === 'ERROR') {
+    area.append(h('span', { class: 'lab-status bad', text: s.text || 'Pairing failed' }),
+      h('button', { class: 'btn small', type: 'button', text: 'Try again', onclick: () => startQueuePair(d.id) }),
+      h('button', { class: 'btn small quiet', type: 'button', text: Q.ids.length ? 'Skip to the next' : 'Close', onclick: () => { Q.cur = null; Q.sess = null; nextInQueue(); } }));
+  } else {
+    area.append(h('span', { class: 'faint', text: s.text || (s.state === 'SEARCHING' ? 'Finding the Apple TV pairing service…' : 'Starting…') }));
+  }
+  return area;
+}
+async function startQueuePair(id) {
+  const Q = L.queue;
+  Q.cur = id; Q.sess = { state: 'STARTING' }; draw();
+  try { Q.sess = await api.post(`/atv-bridge/${id}/pair`, {}); } catch (e) { Q.sess = { state: 'ERROR', text: e.message }; draw(); return; }
+  draw(); pollQueue();
+}
+function pollQueue() {
+  clearTimeout(L.pairTimer);
+  const Q = L.queue;
+  const step = async () => {
+    if (!L.root || !Q.cur || !Q.sess || !Q.sess.session) return;
+    try {
+      const prev = Q.sess.state;
+      Q.sess = await api.get(`/atv-bridge/pair/${Q.sess.session}`);
+      if (Q.sess.state === 'PAIRED') { Q.done += 1; toast('Apple TV paired for screen view', 'success'); Q.cur = null; Q.sess = null; await refreshFleet(); nextInQueue(); return; }
+      if (Q.sess.state !== prev) draw();
+      if (Q.sess.state !== 'ERROR') L.pairTimer = setTimeout(step, 1000);
+    } catch (e) { Q.sess = { state: 'ERROR', text: e.message }; draw(); }
+  };
+  L.pairTimer = setTimeout(step, 1000);
+}
+async function refreshFleet() { try { L.fleet = await api.get('/atv-bridge/devices'); } catch (e) { /* keep the old list */ } draw(); }
+function nextInQueue() {
+  const Q = L.queue;
+  const id = Q.ids.shift();
+  if (id == null) { Q.cur = null; Q.sess = null; refreshFleet(); return; }
+  startQueuePair(id);
+}
+
 export const screenLabPage = {
-  id: 'screenlab', label: 'Screen Capture Lab',
+  id: 'screenlab', label: 'Screen setup',
   async render(root) {
     L.root = h('div', { class: 'lab-page' });
     root.append(L.root);
-    shell.setPage({ title: 'Screen Capture Lab', meta: '', actions: [] });
+    shell.setPage({ title: 'Screen setup', meta: 'Screen Capture Lab', actions: [] });
     L.id = hashId();
     await load();
   },
