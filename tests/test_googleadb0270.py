@@ -187,3 +187,18 @@ def test_release_builds_bundle_googles_adb():
     wf = (Path(__file__).resolve().parent.parent / ".github/workflows/release.yml").read_text(encoding="utf-8")
     assert "platform-tools-latest-windows.zip" in wf and "platform-tools-latest-darwin.zip" in wf
     assert wf.index("Bundle Google's adb (Android SDK Platform-Tools) inside the app") < wf.index("put it inside the app")
+
+
+def test_low_latency_decode_never_waits_for_the_next_frame():
+    rec, dec = ga.live_commands("adb", "ffmpeg", "1.2.3.4:5555", 6, 640, (1280, 720), 2_000_000)
+    vf = dec[dec.index("-vf") + 1]
+    assert "fps=" not in vf and dec[dec.index("-threads") + 1] == "1" and "-flush_packets" in dec
+
+
+def test_latest_frame_caps_the_rate_but_always_ends_on_the_newest_picture():
+    g = ga.LatestFrame(5)                        # one picture per 0.2 s
+    assert g.feed(b"a", 0.0) == b"a"
+    assert g.feed(b"b", 0.05) is None and g.feed(b"c", 0.1) is None
+    assert g.due(0.15) is None
+    assert g.due(0.2) == b"c"                    # the held frame is the newest one, shown on time
+    assert g.due(0.5) is None                    # nothing more to show

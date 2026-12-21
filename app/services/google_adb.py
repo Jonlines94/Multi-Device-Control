@@ -441,14 +441,41 @@ def snap(device: Dict[str, Any], width: int = 640) -> bytes:
 
 
 def live_commands(adb: str, ff: str, serial: str, fps: float, width: int, rec_size: Tuple[int, int], bitrate: int) -> Tuple[List[str], List[str]]:
-    """screenrecord streams raw H.264 to stdout; FFmpeg turns it into JPEGs at `fps` and `width`.
-    Frames arrive only when the picture changes, so FFmpeg stamps them with the wall clock."""
+    """screenrecord streams raw H.264 to stdout; FFmpeg turns every frame into a JPEG straight away.
+    LOW LATENCY (0.27.2): Android only sends a frame when the picture changes, so nothing may wait for "the next
+    frame" - no fps filter (it holds each frame until a later one arrives), a single decoding thread (frame threads
+    hold several frames back), packets flushed at once. The frame rate is capped by LatestFrame in the app,
+    which always ends on the newest picture. `fps` is kept for the caller's throttle."""
     rec = [adb, "-s", serial, "exec-out", "screenrecord", "--output-format=h264", f"--size={rec_size[0]}x{rec_size[1]}",
            f"--bit-rate={int(bitrate)}", f"--time-limit={SCREENRECORD_LIMIT_S}", "-"]
-    dec = [ff, "-hide_banner", "-loglevel", "error", "-fflags", "+discardcorrupt", "-flags", "low_delay",
-           "-use_wallclock_as_timestamps", "1", "-probesize", "32768", "-analyzeduration", "0", "-f", "h264", "-i", "-",
-           "-an", "-vf", f"fps={fps:g},scale={int(width)}:-2", "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "6", "-"]
+    dec = [ff, "-hide_banner", "-loglevel", "error", "-fflags", "+discardcorrupt", "-flags", "low_delay", "-threads", "1",
+           "-probesize", "32768", "-analyzeduration", "0", "-f", "h264", "-i", "-",
+           "-an", "-vf", f"scale={int(width)}:-2", "-fps_mode", "passthrough", "-flush_packets", "1",
+           "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "6", "-"]
     return rec, dec
+
+
+class LatestFrame:
+    """Caps the frame rate without ever leaving an old picture on screen: a frame that comes too soon is held and
+    shown when its turn comes (`due`), replaced by any newer frame meanwhile."""
+
+    def __init__(self, fps: float) -> None:
+        self.gap = 1.0 / max(0.5, float(fps))
+        self.last = -1e9
+        self.pending: Optional[bytes] = None
+
+    def feed(self, frame: bytes, now: float) -> Optional[bytes]:
+        if now - self.last >= self.gap:
+            self.last, self.pending = now, None
+            return frame
+        self.pending = frame
+        return None
+
+    def due(self, now: float) -> Optional[bytes]:
+        if self.pending is not None and now - self.last >= self.gap:
+            f, self.pending, self.last = self.pending, None, now
+            return f
+        return None
 
 
 def iter_live(device: Dict[str, Any], fps: float, width: int, stop: threading.Event,

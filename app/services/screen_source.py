@@ -488,21 +488,32 @@ class GoogleAdbScreenSource(FrameSource):
         self._frame_times.append(self._last_at)
         self._publish(data)
 
-    def _keepalive(self, done: threading.Event) -> None:
-        """screenrecord sends nothing while the picture is still: repeat the last frame so the tile is not 'stale'."""
-        while not done.wait(1.0):
-            if self._live and getattr(self, "_last_data", None) and time.monotonic() - self._last_at > 4:
+    def _keepalive(self, done: threading.Event, gate) -> None:
+        """Shows a held (too-soon) frame when its turn comes, and repeats the last frame while the picture is still
+        (screenrecord sends nothing then) so the tile is not 'stale'."""
+        while not done.wait(0.03):
+            with self._gate_lock:
+                f = gate.due(time.monotonic())
+            if f is not None:
+                self._publish_live(f)
+            elif self._live and getattr(self, "_last_data", None) and time.monotonic() - self._last_at > 4:
                 self._last_at = time.monotonic()
                 self._publish(self._last_data)
 
-    def _live_frames(self, gen) -> int:
+    def _live_frames(self, gen, fps: float) -> int:
+        from app.services import google_adb
+        gate = google_adb.LatestFrame(fps)
+        self._gate_lock = threading.Lock()
         done = threading.Event()
-        threading.Thread(target=self._keepalive, args=(done,), daemon=True).start()
+        threading.Thread(target=self._keepalive, args=(done, gate), daemon=True).start()
         n = 0
         try:
             for data in gen:
                 n += 1
-                self._publish_live(data)
+                with self._gate_lock:
+                    f = gate.feed(data, time.monotonic())
+                if f is not None:
+                    self._publish_live(f)
         finally:
             done.set()
         return n
@@ -524,8 +535,8 @@ class GoogleAdbScreenSource(FrameSource):
         try:
             if quality is StreamQuality.EXPANDED:
                 try:
-                    self._live_frames(google_adb.iter_live(self.device, 15.0, 1280, self._stop, same, expanded=True,
-                                                           on_restart=self._restarted))
+                    self._live_frames(google_adb.iter_live(self.device, 25.0, 1280, self._stop, same, expanded=True,
+                                                           on_restart=self._restarted), 25.0)
                 finally:
                     self._live = False
             elif not self._tile_stills and atv_bridge.take_live_slot(did):
@@ -540,7 +551,7 @@ class GoogleAdbScreenSource(FrameSource):
                         got += 1
                         yield data
                 try:
-                    self._live_frames(counted())
+                    self._live_frames(counted(), float(w["tile_fps"]))
                 except google_adb.AdbError as exc:
                     if got or "PAIR" in str(exc) or "INSTALLED" in str(exc):
                         raise

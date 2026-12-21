@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.27.2 - Google TV live view without the lag
+* The Google TV live picture no longer lags behind the TV. Android only sends a frame when the picture changes,
+  and the decoder was waiting for the next frame before showing the current one (frame-rate filter) and holding
+  several frames back (multi-threaded decoding). Now every frame is decoded on one thread and shown at once; the
+  frame rate is capped in the app in a way that always ends on the newest picture.
+* The big (expanded) Google TV view now runs at up to 25 pictures a second (was 15).
+
 ## 0.27.1 - ADB comes with the app
 * **Google's ADB tool is now part of the install** (Windows: in the program folder; Mac: inside the app), so Google
   TV screen view needs nothing else installed on the computer. It is Google's own Android SDK Platform-Tools,
