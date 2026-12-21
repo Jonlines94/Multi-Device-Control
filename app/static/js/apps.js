@@ -24,11 +24,11 @@ export const appsPage = {
 
     root.append(
       h('div', { class: 'page-head' }, h('div', null, h('h2', { class: 'page-title', text: 'Applications' }),
-        h('div', { class: 'page-note', text: 'Choose an application by name; each device launches its own version. Technical identifiers are under Advanced. Application launch is Apple TV only in this build: a Google TV in the selection reports “not supported” and the others still run.' }))),
+        h('div', { class: 'page-note', text: 'Choose an application by name; each device launches its own version (the Apple TV bundle ID or the Google TV package). Technical identifiers are under Advanced.' }))),
       h('div', { class: 'split' }, this.targets.el,
         h('div', null,
-          h('div', { class: 'panel' }, h('h3', { class: 'section-title', text: 'Applications' }), this.favBox,
-            h('div', { class: 'page-note', text: 'Only Netflix is pre-set. Add others with the ☆ button after they appear in a list from one of your Apple TVs.' })),
+          h('div', { class: 'panel' }, h('h3', { class: 'section-title', text: 'On the remote' }), this.favBox,
+            h('div', { class: 'page-note', text: 'These are the app buttons on the remotes (Screen Wall remote included). Tick apps under App library, or add any app with ☆ from a list read from one of your Apple TVs.' })),
           h('div', { class: 'panel' }, this.targetLine,
             h('details', { class: 'adv' }, h('summary', { text: 'Advanced: launch by technical identifier' }),
               h('div', { class: 'inline-form' }, this.manual,
@@ -99,7 +99,7 @@ export const appsPage = {
         h('details', { class: 'adv' }, h('summary', { text: 'Advanced: technical identifiers' }),
           h('div', { class: 'mfield' }, h('span', { class: 'kv-label', text: 'Apple TV bundle ID' }), h('code', { class: 'mono sm', text: f.bundle_id })),
           h('div', { class: 'mfield' }, h('span', { class: 'kv-label', text: 'Google TV package' }), h('div', { class: 'inline-form' }, droid, h('button', { class: 'btn small', type: 'button', text: 'Save', onclick: save })),
-            h('span', { class: 'mnote', text: 'Stored for when Google TV launch is enabled. Launching is not available on Google TV in this build.' })))));
+            h('span', { class: 'mnote', text: 'A package name (com.example.app) or a launch link the app handles (https://… or app://).' })))));
     });
   },
   renderTable() {

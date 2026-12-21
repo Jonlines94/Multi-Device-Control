@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.24.0 - Streaming app library
+* **Applications > App library.** 65 streaming and media apps (the big services, UK, international, sport, free
+  TV, music, your own media, Apple's own apps) with the Apple TV bundle ID and the Google TV id for each. Tick the
+  ones you use and each becomes a button on the remotes, including the Screen Wall remote. Untick to remove it.
+  Search, filter by category, or show the ticked ones only.
+* **Every id says where it came from.** A tick mark means confirmed: from Apple's own list of Apple TV app bundle
+  IDs, a public reference that shows it working, or your own devices. A question mark means it is the id that
+  app usually has and has not been confirmed yet.
+* **Read from Apple TV** asks your Apple TVs (the selected ones, or every online paired one) which apps they have.
+  Every library app found there takes the exact bundle ID that Apple TV reports: it is confirmed, any wrong id is
+  corrected (a remote button using the old id moves to the right one), and "on 12/14" shows how many Apple TVs
+  have it.
+* **Test on Google TV** opens an app on a Google TV and reads back the app the TV reports on screen; when it
+  opens, the Google TV id is confirmed. Google TV ids can be a package name or the app's own launch link.
+* Removed the out-of-date notes saying Google TV cannot launch apps.
+
 ## 0.23.0 - Live tiles: no fixed ceiling, changes apply at once, load readout
 * **A Live button on the Screen Wall.** It shows how many Apple TV tiles may play live at once ("Live 9") and
   opens a panel to change it: -1 / +1, type any number from 0 to 40, or **All** (every Apple TV on the wall). The

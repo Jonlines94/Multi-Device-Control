@@ -81,7 +81,8 @@ DEFAULT_SETTINGS: Dict[str, str] = {
     # --- network scanning ---
     "scan_concurrency": str(config.DEFAULT_SCAN_CONCURRENCY),
     "connection_idle_seconds": "300",
-    "google_live_status": "true",       # 0.22.0: keep paired Google TV sessions open for live power / app / volume
+    "google_live_status": "true",
+    "app_library_confirmed": "{}",      # 0.24.0: app ids confirmed on this fleet's own devices (JSON)       # 0.22.0: keep paired Google TV sessions open for live power / app / volume
     "scan_timeout_ms": str(config.DEFAULT_SCAN_TIMEOUT_MS),
     # --- discovery (0.5.0) ---
     "background_discovery": "true",   # lightweight: known-device refresh + local mDNS only

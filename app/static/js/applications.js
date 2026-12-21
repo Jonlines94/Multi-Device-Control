@@ -5,19 +5,21 @@ import { shell } from './shell.js';
 import { openDrawer } from './drawer.js';
 import { openProvisionDrawer } from './provision.js';
 import { appsPage } from './apps.js';
+import { libraryPanel } from './applibrary.js';
 import { STATE, glyph, legend, stateWord, startSignIn, openObserveDialog } from './appshared.js';
 
 // APPLICATIONS: what is installed, which account each device is expected to carry, and whether anyone has verified it.
 // Four views over the same data: Overview (one compact row per application), Readiness (the device x application matrix),
 // Accounts (named accounts, assignments, secure storage) and Launch (the earlier launch tools).
 const P = { tab: 'overview', ov: null, flt: { app: '', account: '', group: '', location: '', platform: '', state: '', attention: false }, root: null, body: null, timer: null };
-const TABS = [['overview', 'Overview'], ['readiness', 'Readiness'], ['accounts', 'Accounts'], ['launch', 'Launch']];
+const TABS = [['overview', 'Overview'], ['library', 'App library'], ['readiness', 'Readiness'], ['accounts', 'Accounts'], ['launch', 'Launch']];
 const AUTH = { TEXT_CREDENTIALS: 'Typed credentials', DEVICE_CODE: 'Device code', ACCOUNT_LINK: 'Account link', QR_ACTIVATION: 'QR activation', USER_ACTION_REQUIRED: 'Operator signs in', UNSUPPORTED: 'Not supported' };
 const CRED = { NONE: ['No credentials stored', 'grey'], OK: ['Stored securely', 'green'], UNREADABLE_HERE: ['Stored, cannot be read on this computer', 'amber'], VAULT_UNAVAILABLE: ['Secure storage unavailable', 'red'] };
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 function setTab(t) {
   if (P.tab === 'launch' && t !== 'launch') { try { appsPage.cleanup(); } catch (e) { /* not mounted */ } }
+  if (P.lib) { P.lib.destroy(); P.lib = null; }
   P.tab = t;
   history.replaceState(null, '', t === 'overview' ? '#/applications' : `#/applications/${t}`);
   drawTabs(); load();
@@ -32,6 +34,12 @@ async function load() {
     if (P.tab === 'overview') { P.ov = await api.get('/apps/overview'); drawOverview(); }
     else if (P.tab === 'readiness') { await drawReadiness(); }
     else if (P.tab === 'accounts') { await drawAccounts(); }
+    else if (P.tab === 'library') {     // 0.24.0: tick streaming apps onto the remotes
+      clear(P.body);
+      if (P.lib) P.lib.destroy();
+      P.lib = libraryPanel({ selectedIds: () => [...state.selection] });
+      P.body.append(P.lib.el);
+    }
     else { clear(P.body); appsPage.render(P.body); }
   } catch (e) { clear(P.body); P.body.append(h('div', { class: 'faint', text: e.message })); }
 }
@@ -273,7 +281,7 @@ function makePage(id, label, defaultTab) {
       drawTabs(); await load();
       P.timer = setInterval(() => { if (P.root && P.root.isConnected && (P.tab === 'overview' || P.tab === 'readiness') && !document.querySelector('.modal-back')) load(); }, 10000);
     },
-    cleanup() { clearInterval(P.timer); P.root = null; P.body = null; if (appsPage.cleanup) { try { appsPage.cleanup(); } catch (e) { /* not mounted */ } } },
+    cleanup() { clearInterval(P.timer); if (P.lib) { P.lib.destroy(); P.lib = null; } P.root = null; P.body = null; if (appsPage.cleanup) { try { appsPage.cleanup(); } catch (e) { /* not mounted */ } } },
   };
 }
 export const applicationsPage = makePage('applications', 'Applications', 'overview');
