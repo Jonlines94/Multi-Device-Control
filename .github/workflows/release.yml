@@ -83,6 +83,24 @@ jobs:
           & "$d\adb.exe" version
           if ($LASTEXITCODE -ne 0) { throw "the bundled adb did not run" }
           $env:ANDROID_ADB_SERVER_PORT = "5039"; & "$d\adb.exe" kill-server 2>$null; $global:LASTEXITCODE = 0
+      - name: Bundle scrcpy's screen server (Apache-2.0) for the Google TV live picture
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $rel = Invoke-RestMethod -Headers @{ Authorization = "Bearer $env:GH_TOKEN" } "https://api.github.com/repos/Genymobile/scrcpy/releases/latest"
+          $ver = $rel.tag_name.TrimStart("v")
+          $asset = $rel.assets | Where-Object { $_.name -eq "scrcpy-server-v$ver" } | Select-Object -First 1
+          if (-not $asset) { throw "scrcpy-server-v$ver not found in the latest scrcpy release" }
+          $d = "dist\StreamingDeviceFleetController\platform-tools"
+          Invoke-WebRequest $asset.browser_download_url -OutFile "$d\scrcpy-server"
+          if ($asset.digest) {
+            $want = $asset.digest -replace '^sha256:', ''
+            $got = (Get-FileHash "$d\scrcpy-server" -Algorithm SHA256).Hash.ToLower()
+            if ($got -ne $want) { throw "scrcpy-server checksum mismatch" }
+          }
+          Set-Content -Encoding ascii "$d\scrcpy-server.version" $ver
+          Invoke-WebRequest "https://raw.githubusercontent.com/Genymobile/scrcpy/v$ver/LICENSE" -OutFile "$d\scrcpy-LICENSE.txt"
+          Write-Host "scrcpy server $ver bundled"
       - name: Build the Apple TV Screen Bridge (separate GPL helper) and put it next to the EXE
         run: |
           python -m venv bridgevenv
@@ -177,6 +195,14 @@ jobs:
           chmod +x "$D/adb"
           file "$D/adb"
           "$D/adb" version
+          REL=$(curl -fsSL -H "Authorization: Bearer ${{ github.token }}" https://api.github.com/repos/Genymobile/scrcpy/releases/latest)
+          VER=$(echo "$REL" | python3 -c "import json,sys;print(json.load(sys.stdin)['tag_name'].lstrip('v'))")
+          read URL DIG < <(echo "$REL" | python3 -c "import json,sys;r=json.load(sys.stdin);a=[x for x in r['assets'] if x['name']=='scrcpy-server-v'+r['tag_name'].lstrip('v')][0];print(a['browser_download_url'],(a.get('digest') or '-').replace('sha256:',''))")
+          curl -fsSL -o "$D/scrcpy-server" "$URL"
+          if [ "$DIG" != "-" ]; then echo "$DIG  $D/scrcpy-server" | shasum -a 256 -c -; fi
+          echo "$VER" > "$D/scrcpy-server.version"
+          curl -fsSL -o "$D/scrcpy-LICENSE.txt" "https://raw.githubusercontent.com/Genymobile/scrcpy/v$VER/LICENSE"
+          echo "scrcpy server $VER bundled"
       - name: Build the Apple TV Screen Bridge (separate GPL helper) and put it inside the app
         run: |
           python -m venv bridgevenv

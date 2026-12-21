@@ -13,7 +13,7 @@ from pathlib import Path
 PRODUCT_NAME = "Streaming Device Fleet Controller"
 PRODUCT_SLUG = "apple-tv-fleet-controller"
 LEGACY_SLUGS = ("destiny-atv-controller",)  # accepted by the launcher's "already running" check
-PROJECT_VERSION = "0.27.2"
+PROJECT_VERSION = "0.27.3"
 
 # --- in-app updates (0.14.0): GitHub Releases of this repository ------------- #
 # The installed EXE checks the latest release here and can install it in place (app/services/updater.py).

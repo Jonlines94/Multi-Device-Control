@@ -202,3 +202,51 @@ def test_latest_frame_caps_the_rate_but_always_ends_on_the_newest_picture():
     assert g.due(0.15) is None
     assert g.due(0.2) == b"c"                    # the held frame is the newest one, shown on time
     assert g.due(0.5) is None                    # nothing more to show
+
+
+@pytest.fixture()
+def scrcpy(adb, tmp_path, monkeypatch):
+    jar = tmp_path / "scrcpy-server"; jar.write_bytes(b"jar")
+    monkeypatch.setenv("ATVFC_SCRCPY_SERVER", str(jar))
+    monkeypatch.setenv("ATVFC_SCRCPY_VERSION", "3.3.4")
+    ga._pushed.clear()
+    return adb
+
+
+def test_scrcpy_server_streams_live_with_steady_frames(scrcpy, monkeypatch):
+    ga.pair(TV, 37001, "123456", connect_port=41234, wifi_ip=WIFI)
+    monkeypatch.setenv("FAKE_ADB_SECONDS", "3")
+    stop, frames, methods = threading.Event(), [], []
+    import time as _t
+    t0 = _t.monotonic()
+    for f in ga.iter_live_best(TV, 6, 320, stop, on_method=methods.append):
+        frames.append(_t.monotonic() - t0)
+        if len(frames) >= 20:
+            break
+    stop.set()
+    st = scrcpy.get()
+    assert methods[0] == "scrcpy" and st["pushed"] == ga.SCRCPY_REMOTE
+    args = st["scrcpy_args"]
+    assert "raw_stream=true" in args and "tunnel_forward=true" in args and "audio=false" in args and "control=false" in args
+    assert "3.3.4" in args and any(x.startswith("max_fps=") for x in args)
+    gaps = [b - a for a, b in zip(frames[1:], frames[2:])]
+    assert max(gaps) < 0.5, f"frames must keep flowing ({max(gaps):.2f} s gap)"
+
+
+def test_falls_back_to_screenrecord_when_scrcpy_cannot_start(scrcpy, monkeypatch):
+    ga.pair(TV, 37001, "123456", connect_port=41234, wifi_ip=WIFI)
+    scrcpy.put(scrcpy_fail=True)
+    stop, methods = threading.Event(), []
+    f = next(ga.iter_live_best(TV, 6, 320, stop, on_method=methods.append))
+    stop.set()
+    assert f[:2] == b"\xff\xd8" and methods == ["scrcpy", "screenrecord"]
+
+
+def test_bundled_scrcpy_server_sits_next_to_adb(tmp_path, monkeypatch):
+    monkeypatch.delenv("ATVFC_SCRCPY_SERVER", raising=False)
+    d = tmp_path / "platform-tools"; d.mkdir()
+    (d / "adb").write_text("x"); (d / "scrcpy-server").write_bytes(b"j"); (d / "scrcpy-server.version").write_text("3.3.4\n")
+    monkeypatch.setattr(ga, "find_adb", lambda: str(d / "adb"))
+    assert ga.scrcpy_server() == (str(d / "scrcpy-server"), "3.3.4")
+    (d / "scrcpy-server.version").write_text("garbage")
+    assert ga.scrcpy_server() is None

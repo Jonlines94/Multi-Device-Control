@@ -527,6 +527,9 @@ class GoogleAdbScreenSource(FrameSource):
     def _restarted(self, n: int) -> None:
         self._restarts = n - 1
 
+    def _set_method(self, m: str) -> None:
+        self._method = m
+
     def _run(self) -> None:
         from app.services import atv_bridge, google_adb
         quality = self._quality
@@ -535,15 +538,16 @@ class GoogleAdbScreenSource(FrameSource):
         try:
             if quality is StreamQuality.EXPANDED:
                 try:
-                    self._live_frames(google_adb.iter_live(self.device, 25.0, 1280, self._stop, same, expanded=True,
-                                                           on_restart=self._restarted), 25.0)
+                    self._live_frames(google_adb.iter_live_best(self.device, 30.0, 1280, self._stop, same, expanded=True,
+                                                                on_restart=self._restarted, on_method=self._set_method), 30.0)
                 finally:
                     self._live = False
             elif not self._tile_stills and atv_bridge.take_live_slot(did):
                 w = atv_bridge.wall_settings()
                 got = 0
-                gen = google_adb.iter_live(self.device, float(w["tile_fps"]), atv_bridge.TILE_WIDTH, self._stop,
-                                           lambda: same() and atv_bridge.keep_live_slot(did), on_restart=self._restarted)
+                gen = google_adb.iter_live_best(self.device, float(w["tile_fps"]), atv_bridge.TILE_WIDTH, self._stop,
+                                                lambda: same() and atv_bridge.keep_live_slot(did), on_restart=self._restarted,
+                                                on_method=self._set_method)
 
                 def counted():
                     nonlocal got
@@ -575,6 +579,7 @@ class GoogleAdbScreenSource(FrameSource):
         from app.services import google_adb
         info = super().get_stream_info() or {}
         info.update(live=self._live, note=self._note, fps_measured=self.measured_fps(), restarts=self._restarts,
+                    method=getattr(self, "_method", None), platform="google",
                     tile_live=self._live and self._quality is StreamQuality.TILE,
                     still_every_s=google_adb.SNAP_INTERVAL_S, stale_after_s=google_adb.SNAP_INTERVAL_S * 3)
         if self._live:

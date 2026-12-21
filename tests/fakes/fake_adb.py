@@ -53,6 +53,39 @@ elif cmd == "mdns":
     print("List of discovered mdns services")
 elif cmd == "disconnect":
     print("disconnected")
+elif cmd == "push":
+    st["pushed"] = a[2]
+    print(f"{a[1]}: 1 file pushed.")
+elif cmd == "forward":
+    if a[1] == "--remove":
+        print("")
+    else:
+        st.setdefault("forwards", {})[a[2].split("scrcpy_")[-1]] = int(a[1].split(":")[1])
+elif cmd == "shell" and "app_process" in a:
+    # a stand-in for scrcpy's server: listens where `adb forward` would and streams raw H.264 to the first client
+    import socket
+    if st.get("scrcpy_fail"):
+        save(); print("[server] ERROR: Could not create encoder"); sys.exit(1)
+    scid = next(x.split("=", 1)[1] for x in a if x.startswith("scid="))
+    st["scrcpy_args"] = a
+    port = st["forwards"][scid]
+    save()
+    srv = socket.socket(); srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind(("127.0.0.1", port)); srv.listen(1)
+    conn, _ = srv.accept()
+    ff = os.environ["FAKE_ADB_FFMPEG"]
+    p = subprocess.Popen([ff, "-hide_banner", "-loglevel", "error", "-re", "-f", "lavfi", "-i", "testsrc=size=640x360:rate=15",
+                          "-t", os.environ.get("FAKE_ADB_SECONDS", "2"), "-c:v", "libx264", "-preset", "ultrafast",
+                          "-tune", "zerolatency", "-f", "h264", "-"], stdout=subprocess.PIPE)
+    try:
+        while True:
+            b = p.stdout.read(4096)
+            if not b:
+                break
+            conn.sendall(b)
+    except OSError:
+        pass
+    conn.close(); sys.exit(0)
 elif cmd == "exec-out" and a[1] == "screencap":
     save()
     sys.stdout.buffer.write(open(os.environ["FAKE_ADB_PNG"], "rb").read()); sys.exit(0)

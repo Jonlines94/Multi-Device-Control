@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.27.3 - Google TV live view through scrcpy's screen server
+* **Smooth, low-delay Google TV live picture.** The live view now uses scrcpy's screen server (the open-source,
+  Apache-2.0 engine behind the scrcpy mirror), the standard way to stream an Android screen over ADB. It is copied
+  to the TV's temporary folder for the session (no app is installed), encodes with the TV's own hardware encoder
+  at a steady rate and keeps the picture flowing when the screen is still. No 3-minute restarts.
+* Android's screenrecord stays as a fallback; the big view shows "SCREENRECORD" when the fallback is in use.
+* The server comes with the app (next to adb), taken from the official scrcpy release at build time, checked
+  against its published SHA-256, with its licence alongside.
+* Google TV tiles and the big view now say GOOGLE TV LIVE (they said APPLE TV LIVE).
+
 ## 0.27.2 - Google TV live view without the lag
 * The Google TV live picture no longer lags behind the TV. Android only sends a frame when the picture changes,
   and the decoder was waiting for the next frame before showing the current one (frame-rate filter) and holding

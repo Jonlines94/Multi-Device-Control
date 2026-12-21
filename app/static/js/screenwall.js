@@ -78,7 +78,8 @@ function paintFrame(t, id, m) {
     if (W.seqs[id] !== m.seq) { W.seqs[id] = m.seq; img.src = `/api/screen-sources/${id}/frame?seq=${m.seq}`; }
     const stale = m.age_s != null && m.age_s > (m.stale_after_s || 6);
     t.classList.toggle('has-frame', true); t.classList.toggle('stale', stale);
-    if (tag) tag.textContent = stale ? 'NO SIGNAL' : m.source === 'apple_live' ? (m.live ? `APPLE TV LIVE · ${m.fps} FPS${m.decoder ? (m.gpu ? ' · GPU' : ' · CPU') : ''}` : `APPLE TV · STILL EVERY ${m.still_every_s || 15} S`)
+    if (tag) tag.textContent = stale ? 'NO SIGNAL' : m.source === 'google_adb' ? (m.live ? `GOOGLE TV LIVE · ${m.fps} FPS` : `GOOGLE TV · STILL EVERY ${m.still_every_s || 10} S`)
+      : m.source === 'apple_live' ? (m.live ? `APPLE TV LIVE · ${m.fps} FPS${m.decoder ? (m.gpu ? ' · GPU' : ' · CPU') : ''}` : `APPLE TV · STILL EVERY ${m.still_every_s || 15} S`)
       : `${(m.source || '').replace('network_video', 'NETWORK VIDEO').replace('appletv', 'APPLE TV').toUpperCase()} · ${m.width}×${m.height} · ${m.fps} FPS`;
   } else {
     t.classList.remove('has-frame', 'stale');

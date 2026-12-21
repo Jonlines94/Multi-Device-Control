@@ -122,7 +122,8 @@ export function openExpanded(deviceId, { onClose } = {}) {
           img.style.display = '';
           if (img.dataset.mode !== 'mjpeg') { img.dataset.mode = 'mjpeg'; img.src = `/api/screen-sources/${deviceId}/mjpeg?t=${Date.now()}`; }
           if (wait) wait.remove();
-          tag.textContent = m.state === 'ERROR' && m.error ? m.error : `APPLE TV LIVE · ${m.width}×${m.height} · ${m.fps} FPS${m.decoder ? (m.gpu ? ' · GPU' : ' · CPU') : ''}`;
+          const who = m.source === 'google_adb' ? 'GOOGLE TV LIVE' : 'APPLE TV LIVE';
+          tag.textContent = m.state === 'ERROR' && m.error ? m.error : `${who} · ${m.width}×${m.height} · ${m.fps} FPS${m.decoder ? (m.gpu ? ' · GPU' : ' · CPU') : ''}${m.method === 'screenrecord' ? ' · SCREENRECORD' : ''}`;
           return;
         }
         if (img && img.dataset.mode === 'mjpeg') { img.dataset.mode = ''; X.seq = null; }
@@ -144,7 +145,7 @@ export function openExpanded(deviceId, { onClose } = {}) {
           if (X.seq !== m.seq) { X.seq = m.seq; img.src = `/api/screen-sources/${deviceId}/frame?seq=${m.seq}`; }
           if (wait) wait.remove();
           const stale = m.age_s != null && m.age_s > (m.stale_after_s || 6);
-          tag.textContent = stale ? 'NO SIGNAL' : m.source === 'apple_live' ? 'APPLE TV · STILL PICTURE' : `${(m.source === 'network_video' ? 'NETWORK VIDEO' : m.source.toUpperCase())} · ${m.width}×${m.height} · ${m.fps} FPS`;
+          tag.textContent = stale ? 'NO SIGNAL' : m.source === 'apple_live' ? 'APPLE TV · STILL PICTURE' : m.source === 'google_adb' ? 'GOOGLE TV · STILL PICTURE' : `${(m.source === 'network_video' ? 'NETWORK VIDEO' : m.source.toUpperCase())} · ${m.width}×${m.height} · ${m.fps} FPS`;
         } else if (wait && m && m.error) wait.querySelector('.wx-np-msg').textContent = m.error;
       } catch (e) { /* keep the last picture */ }
     }, 300);
