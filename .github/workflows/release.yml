@@ -73,6 +73,16 @@ jobs:
           pip install "pyinstaller>=6.10"
       - name: Build EXE
         run: pyinstaller --noconfirm --clean packaging/fleet_controller.spec
+      - name: Bundle Google's adb (Android SDK Platform-Tools) for Google TV screen view
+        run: |
+          Invoke-WebRequest "https://dl.google.com/android/repository/platform-tools-latest-windows.zip" -OutFile pt.zip
+          Expand-Archive pt.zip -DestinationPath ptx -Force
+          $d = "dist\StreamingDeviceFleetController\platform-tools"
+          New-Item -ItemType Directory -Force $d | Out-Null
+          Copy-Item "ptx\platform-tools\adb.exe", "ptx\platform-tools\*.dll", "ptx\platform-tools\NOTICE.txt", "ptx\platform-tools\source.properties" $d
+          & "$d\adb.exe" version
+          if ($LASTEXITCODE -ne 0) { throw "the bundled adb did not run" }
+          $env:ANDROID_ADB_SERVER_PORT = "5039"; & "$d\adb.exe" kill-server 2>$null; $global:LASTEXITCODE = 0
       - name: Build the Apple TV Screen Bridge (separate GPL helper) and put it next to the EXE
         run: |
           python -m venv bridgevenv
@@ -157,6 +167,16 @@ jobs:
           packaging/mac/build/atv-capture list --wait 1
       - name: Build the .app
         run: pyinstaller --noconfirm --clean packaging/fleet_controller.spec
+      - name: Bundle Google's adb (Android SDK Platform-Tools) inside the app
+        run: |
+          curl -fsSL -o pt.zip "https://dl.google.com/android/repository/platform-tools-latest-darwin.zip"
+          unzip -q pt.zip -d ptx
+          D="dist/Streaming Device Fleet Controller.app/Contents/Resources/platform-tools"
+          mkdir -p "$D"
+          cp ptx/platform-tools/adb ptx/platform-tools/NOTICE.txt ptx/platform-tools/source.properties "$D"/
+          chmod +x "$D/adb"
+          file "$D/adb"
+          "$D/adb" version
       - name: Build the Apple TV Screen Bridge (separate GPL helper) and put it inside the app
         run: |
           python -m venv bridgevenv

@@ -3,8 +3,10 @@ Bridge. OPT-IN PER TV: the engineer turns on Developer options + Wireless debugg
 once with the 6-digit code the TV shows. Control still goes over Android TV Remote v2; ADB is used ONLY to read the
 screen (screencap for stills, screenrecord -> FFmpeg for live). Nothing is installed on or changed on the TV.
 
-ADB itself is Google's Android SDK Platform-Tools, NOT bundled: on Windows the Screen setup page installs it with
-winget (Google.PlatformTools), on a Mac with Homebrew (android-platform-tools); ATVFC_ADB points at any adb.
+ADB itself is Google's Android SDK Platform-Tools. Since 0.27.1 the release builds carry it (platform-tools next to
+the EXE / inside the .app, fetched from dl.google.com at build time, as scrcpy does); a system adb, winget /
+Homebrew or ATVFC_ADB still work. Our adb runs its own server on port ADB_SERVER_PORT (not 5037), so another adb on
+the same computer never fights it, and that server is stopped when the app closes (so an update can replace it).
 
 Route 1 (simplest, where the TV supports it): USB debugging on -> adb answers on 5555 over the cable; the TV asks
 'Allow USB debugging?' once. Route 2: cabled Google TVs only allow Wireless debugging on Wi-Fi: pair once on Wi-Fi, the controller switches the TV to
@@ -43,7 +45,9 @@ SCREENRECORD_LIMIT_S = 180            # Android's own limit per screenrecord run
 SNAP_INTERVAL_S = 10                  # a still tile's refresh
 SCAN_PORTS = (30000, 65535)           # where Android puts the wireless-debugging connect port
 SKIP_PORTS = {6466, 6467}                # Android TV Remote v2: never ADB
+ADB_SERVER_PORT = "5039"
 _lock = threading.Lock()
+_server_started = False
 
 
 class AdbError(Exception):
@@ -106,9 +110,15 @@ def find_adb() -> Optional[str]:
         return env
     exe = "adb.exe" if os.name == "nt" else "adb"
     here = os.path.dirname(os.path.abspath(__file__))
-    cands = [os.path.normpath(os.path.join(here, "..", "..", "tools", "platform-tools", exe))]
+    cands = []
     if getattr(sys, "frozen", False):
-        cands.append(os.path.join(os.path.dirname(sys.executable), "platform-tools", exe))
+        base = getattr(sys, "_MEIPASS", None)
+        if base:
+            cands.append(os.path.join(base, "platform-tools", exe))
+        ed = os.path.dirname(os.path.realpath(sys.executable))
+        cands += [os.path.join(ed, "platform-tools", exe),                                  # Windows: next to the EXE
+                  os.path.join(os.path.dirname(ed), "Resources", "platform-tools", exe)]   # Mac: inside the .app
+    cands.append(os.path.normpath(os.path.join(here, "..", "..", "tools", "platform-tools", exe)))
     for c in cands:
         if os.path.isfile(c):
             return c
@@ -131,9 +141,29 @@ def find_adb() -> Optional[str]:
     return None
 
 
+def bundled() -> bool:
+    p = find_adb() or ""
+    return "platform-tools" in p.replace("\\", "/") and "WinGet" not in p and "Sdk" not in p
+
+
+def adb_env() -> Dict[str, str]:
+    return dict(os.environ, ADB_MDNS_AUTO_CONNECT="0", ANDROID_ADB_SERVER_PORT=ADB_SERVER_PORT)
+
+
+def stop_server() -> None:
+    """Stop our adb server (app closing): nothing keeps adb.exe locked for the next update."""
+    adb = find_adb()
+    if not adb or not _server_started:
+        return
+    try:
+        subprocess.run([adb, "kill-server"], capture_output=True, timeout=5, stdin=subprocess.DEVNULL, env=adb_env(), **NO_WINDOW)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
 def adb_status() -> Dict[str, Any]:
     p = find_adb()
-    out: Dict[str, Any] = {"available": bool(p), "path": p, "version": None,
+    out: Dict[str, Any] = {"available": bool(p), "path": p, "version": None, "bundled": bundled(),
                            "install": "winget" if os.name == "nt" else ("brew" if sys.platform == "darwin" else "manual")}
     if p:
         try:
@@ -149,7 +179,12 @@ def run(args: List[str], timeout: float = 20, binary: bool = False) -> subproces
     adb = find_adb()
     if not adb:
         raise AdbError("ADB IS NOT INSTALLED ON THIS COMPUTER - INSTALL IT FROM SCREEN SETUP (GOOGLE TV SCREEN VIEW)")
-    env = dict(os.environ, ADB_MDNS_AUTO_CONNECT="0")      # we connect on purpose; no duplicate auto connections
+    global _server_started
+    if not _server_started:
+        _server_started = True
+        import atexit
+        atexit.register(stop_server)
+    env = adb_env()                                         # our own server port; no automatic mDNS connections
     try:
         return subprocess.run([adb, *args], capture_output=True, timeout=timeout, text=not binary, check=False,
                               stdin=subprocess.DEVNULL, env=env, **NO_WINDOW)
@@ -433,7 +468,7 @@ def iter_live(device: Dict[str, Any], fps: float, width: int, stop: threading.Ev
         if on_restart and runs > 1:
             on_restart(runs)
         rec_cmd, dec_cmd = live_commands(adb, ff, serial, fps, width, size, bitrate)
-        env = dict(os.environ, ADB_MDNS_AUTO_CONNECT="0")
+        env = adb_env()
         rec = subprocess.Popen(rec_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, env=env, **NO_WINDOW)
         dec = subprocess.Popen(dec_cmd, stdin=rec.stdout, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **NO_WINDOW)
         rec.stdout.close()          # the decoder owns the pipe now

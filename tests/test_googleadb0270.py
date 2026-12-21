@@ -163,3 +163,27 @@ def test_unpaired_tv_without_usb_debugging_does_not_scan(adb, monkeypatch):
     monkeypatch.setattr(ga, "scan_ports", lambda h: pytest.fail("must not scan an unpaired TV"))
     with pytest.raises(ga.AdbError, match="TURN ON USB DEBUGGING"):
         ga.connect(TV)
+
+
+def test_bundled_adb_is_found_next_to_the_exe_and_inside_the_mac_app(tmp_path, monkeypatch):
+    monkeypatch.delenv("ATVFC_ADB", raising=False)
+    exe = "adb.exe" if os.name == "nt" else "adb"
+    win = tmp_path / "win"; (win / "platform-tools").mkdir(parents=True)
+    (win / "platform-tools" / exe).write_text("x")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(win / "StreamingDeviceFleetController.exe"))
+    assert ga.find_adb() == str(win / "platform-tools" / exe) and ga.bundled()
+    app = tmp_path / "X.app" / "Contents"; (app / "MacOS").mkdir(parents=True); (app / "Resources" / "platform-tools").mkdir(parents=True)
+    (app / "Resources" / "platform-tools" / exe).write_text("x")
+    monkeypatch.setattr(sys, "executable", str(app / "MacOS" / "StreamingDeviceFleetController"))
+    assert ga.find_adb() == str(app / "Resources" / "platform-tools" / exe)
+
+
+def test_our_adb_uses_its_own_server_port():
+    assert ga.adb_env()["ANDROID_ADB_SERVER_PORT"] == ga.ADB_SERVER_PORT != "5037"
+
+
+def test_release_builds_bundle_googles_adb():
+    wf = (Path(__file__).resolve().parent.parent / ".github/workflows/release.yml").read_text(encoding="utf-8")
+    assert "platform-tools-latest-windows.zip" in wf and "platform-tools-latest-darwin.zip" in wf
+    assert wf.index("Bundle Google's adb (Android SDK Platform-Tools) inside the app") < wf.index("put it inside the app")

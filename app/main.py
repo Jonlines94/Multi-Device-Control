@@ -190,6 +190,11 @@ def create_app(manager: Optional[AppleTVManager] = None, db: Optional[Database] 
                 for op in list(app.state.provisioning.engine.ops.values()):
                     await app.state.provisioning.engine.cancel(op)
             await app.state.manager.close_all()
+            try:
+                from app.services import google_adb
+                await asyncio.to_thread(google_adb.stop_server)      # nothing keeps adb.exe locked for the next update
+            except Exception:  # noqa: BLE001
+                pass
             log.info("%s stopped", config.PRODUCT_NAME)
 
     app = FastAPI(title=config.PRODUCT_NAME, version=config.PROJECT_VERSION,

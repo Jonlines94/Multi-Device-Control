@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.27.1 - ADB comes with the app
+* **Google's ADB tool is now part of the install** (Windows: in the program folder; Mac: inside the app), so Google
+  TV screen view needs nothing else installed on the computer. It is Google's own Android SDK Platform-Tools,
+  taken from Google at build time (as the open-source scrcpy does), with Google's NOTICE file alongside.
+* The app's adb runs its own background server on port 5039 (not adb's usual 5037), so another adb on the same
+  computer never interferes, and it is stopped when the app closes so updates can replace it.
+
 ## 0.27.0 - Google TV screen view (developer mode, opt-in per TV)
 * **Google TVs can show their screen on the wall**, the same way as paired Apple TVs: live while a live place is
   free (the same live limit), stills otherwise, live at full size in the expanded view. Only Google TVs you set up
