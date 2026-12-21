@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.25.0 - UDP / RTP multicast screen source (IPTV encoders, ZeeVee)
+* **New screen source type: UDP / RTP multicast.** IPTV encoder-modulators such as the ZeeVee HDb2880i send each
+  HDMI input as an MPEG transport stream over UDP (multicast or unicast, MPEG-2 or H.264, about 20 Mbps for
+  1080). Any device, including a Google TV, can now show its encoder channel on the Screen Wall: Screen Capture Lab
+  > choose the device > Source: Network video > Source type: UDP / RTP multicast > address such as
+  udp://239.1.1.1:5000 (VLC's udp://@239.1.1.1:5000 form is accepted too).
+* **Receive on network card:** choose this computer's network card on the stream's VLAN; the multicast group is
+  joined on that card.
+* Tuned for encoder streams: enough probing to find an MPEG-2 1080 programme quickly (first picture in about 2
+  seconds in testing), first video track only, interlaced (1080i) inputs deinterlaced, large receive buffer, and
+  an 8 second "nothing arrived" timeout that explains what to check (encoder address / port, VLAN and IGMP,
+  network card, Windows Firewall for FFmpeg).
+* Google TVs start on "Network video" in the source form, since they have no picture of their own.
+* Source types are shown by name in the form; user name / password fields are hidden for UDP (it has none).
+
 ## 0.24.0 - Streaming app library
 * **Applications > App library.** 65 streaming and media apps (the big services, UK, international, sport, free
   TV, music, your own media, Apple's own apps) with the Apple TV bundle ID and the Google TV id for each. Tick the

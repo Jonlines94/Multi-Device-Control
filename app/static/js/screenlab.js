@@ -38,30 +38,57 @@ function sourceForm() {
   const cur = (L.src && L.src.source) || { mode: 'AUTO', fps: 2 };
   const env = L.src || {};
   const mode = h('select', {}, ...(env.modes || Object.keys(MODE_LABEL)).map((m) => h('option', { value: m, text: MODE_LABEL[m] || m })));
-  mode.value = cur.mode;
-  const type = h('select', {}, ...(env.types || []).map((t) => h('option', { value: t, text: t })));
+  // a Google TV has no picture of its own: a new source starts on Network video (an encoder stream)
+  const thisDev = state.devices.find((d) => d.id === L.id) || {};
+  mode.value = cur.mode === 'AUTO' && !cur.address && thisDev.provider === 'ANDROID_TV' && (env.modes || []).includes('NETWORK_VIDEO') ? 'NETWORK_VIDEO' : cur.mode;
+  const labels = env.type_labels || {};
+  const type = h('select', {}, ...(env.types || []).map((t) => h('option', { value: t, text: labels[t] || t })));
   type.value = cur.source_type || (env.types || [])[0] || '';
-  const addr = h('input', { type: 'text', value: cur.address || '', placeholder: 'http://host/snapshot.jpg or rtsp://host/stream', autocomplete: 'off', spellcheck: 'false' });
+  // UDP (0.25.0): the network card the multicast is joined on is kept in the address as ?localaddr=
+  const splitUdp = (a) => { const m = /[?&]localaddr=([0-9.]+)/.exec(a || ''); return { base: (a || '').replace(/[?&]localaddr=[0-9.]+/, '').replace(/\?$/, ''), card: m ? m[1] : '' }; };
+  const start = cur.source_type === 'UDP' ? splitUdp(cur.address) : { base: cur.address || '', card: '' };
+  const addr = h('input', { type: 'text', value: start.base, autocomplete: 'off', spellcheck: 'false' });
+  const ifaces = env.interfaces || [];
+  const card = h('select', { 'aria-label': 'Network card' }, h('option', { value: '', text: 'Let Windows choose' }),
+    ...ifaces.map((i) => h('option', { value: i.address, text: `${i.name} - ${i.address}${i.up ? '' : ' (down)'}` })));
+  card.value = start.card;
+  const PH = { HTTP_SNAPSHOT: 'http://encoder/snapshot.jpg', MJPEG: 'http://encoder/video.mjpg', RTSP: 'rtsp://encoder/stream1',
+    HLS: 'http://encoder/live/index.m3u8', SRT: 'srt://encoder:9000', UDP: 'udp://239.1.1.1:5000' };
+  const HINT = { UDP: 'The multicast (or unicast) address and port the encoder sends this input to - on a ZeeVee HDb2880i it is set per channel in its web page. About 20 Mbps per 1080 stream.' };
   const user = h('input', { type: 'text', value: '', placeholder: cur.has_credentials ? 'Saved' : 'Optional', autocomplete: 'off' });
   const pass = h('input', { type: 'password', value: '', placeholder: cur.has_credentials ? 'Saved, leave empty to keep' : 'Optional', autocomplete: 'new-password' });
   const label = h('input', { type: 'text', value: cur.expected_label || '', placeholder: 'What this source should show' });
   const fps = h('input', { type: 'number', value: cur.fps || 2, min: '0.2', max: '10', step: '0.5' });
+  const addrHint = h('span', { class: 'hint' });
+  const cardRow = h('div', { class: 'field' }, h('label', { text: 'Receive on network card' }), card,
+    h('span', { class: 'hint', text: "Choose this computer's card on the stream's VLAN. If nothing arrives, the switch must forward the multicast to this computer (IGMP) and Windows Firewall must let FFmpeg receive." }));
+  const authRow = h('div', { class: 'row' }, h('div', { class: 'field' }, h('label', { text: 'User name' }), user), h('div', { class: 'field' }, h('label', { text: 'Password' }), pass));
+  const syncType = () => {
+    const t = type.value, udp = t === 'UDP';
+    addr.placeholder = PH[t] || '';
+    addrHint.textContent = HINT[t] || 'Do not put a user name or password in the address.';
+    cardRow.style.display = udp ? '' : 'none';
+    authRow.style.display = udp ? 'none' : '';
+  };
+  type.addEventListener('change', syncType);
   const netBox = h('div', {},
     h('div', { class: 'field' }, h('label', { text: 'Source type' }), type),
-    h('div', { class: 'field' }, h('label', { text: 'Stream address' }), addr, h('span', { class: 'hint', text: 'Do not put a user name or password in the address.' })),
-    h('div', { class: 'row' }, h('div', { class: 'field' }, h('label', { text: 'User name' }), user), h('div', { class: 'field' }, h('label', { text: 'Password' }), pass)),
+    h('div', { class: 'field' }, h('label', { text: 'Stream address' }), addr, addrHint),
+    cardRow, authRow,
     h('div', { class: 'row' }, h('div', { class: 'field' }, h('label', { text: 'Expected device' }), label), h('div', { class: 'field' }, h('label', { text: 'Frames per second' }), fps)));
   const liveBox = bridgeBox();
   const sync = () => { netBox.style.display = NETWORK.includes(mode.value) ? '' : 'none'; liveBox.style.display = mode.value === 'APPLE_LIVE' ? '' : 'none'; };
-  mode.onchange = sync; sync();
+  mode.onchange = sync; sync(); syncType();
   const ff = env.ffmpeg || {};
   const save = h('button', { class: 'btn primary', text: 'Save source' });
   const test = h('button', { class: 'btn', text: 'Test source' });
   save.onclick = () => busy(save, async () => {
     const body = { mode: mode.value, expected_label: label.value, clear_credentials: false };
     if (NETWORK.includes(mode.value)) {
-      Object.assign(body, { source_type: type.value, address: addr.value.trim(), fps: Number(fps.value) || 2 });
-      if (pass.value) { body.username = user.value; body.password = pass.value; }
+      let address = addr.value.trim();
+      if (type.value === 'UDP' && card.value) address += `${address.includes('?') ? '&' : '?'}localaddr=${card.value}`;
+      Object.assign(body, { source_type: type.value, address, fps: Number(fps.value) || 2 });
+      if (pass.value && type.value !== 'UDP') { body.username = user.value; body.password = pass.value; }
     }
     try { await api.put(`/screen-sources/${L.id}`, body); toast('Screen source saved', 'success'); await load(); } catch (e) { toast(e.message, 'error'); }
   });
@@ -71,7 +98,7 @@ function sourceForm() {
   return h('div', { class: 'lab-sec' }, h('h3', { text: 'Screen source' }),
     h('div', { class: 'field' }, h('label', { text: 'Source' }), mode),
     netBox, liveBox,
-    h('div', { class: 'hint faint', text: ff.available ? 'FFmpeg found, RTSP, HLS and SRT are available.' : 'FFmpeg is not installed. HTTP snapshot and MJPEG work without it.' }),
+    h('div', { class: 'hint faint', text: ff.available ? 'FFmpeg found: RTSP, HLS, SRT and UDP / RTP multicast are available.' : 'FFmpeg is not installed: HTTP snapshot and MJPEG work without it; RTSP, HLS, SRT and UDP multicast need it (winget install ffmpeg).' }),
     h('div', { class: 'row', style: 'gap:8px;margin-top:10px' }, save, test));
 }
 

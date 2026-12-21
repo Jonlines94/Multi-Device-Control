@@ -6,6 +6,10 @@ distribution system, an IP encoder or a multiviewer. No manufacturer is hard-cod
     HTTP_SNAPSHOT   a URL that returns one JPEG / PNG per request            (pure Python, nothing to install)
     MJPEG           multipart/x-mixed-replace or a raw concatenated JPEG stream (pure Python, nothing to install)
     RTSP / HLS / SRT  decoded by FFmpeg when an `ffmpeg` binary is available (NOT bundled in this build)
+    UDP             0.25.0: an MPEG transport stream sent by UDP (or RTP), multicast or unicast - what IPTV / RF
+                    encoder-modulators such as the ZeeVee HDb2880i send (one programme per input, MPEG-2 or H.264,
+                    about 20 Mbps for 1080). Decoded by FFmpeg. The computer joins the multicast group on the
+                    network card chosen with `?localaddr=<this computer's IP on that VLAN>`.
 
 Frames are kept in memory only (latest one); nothing is written to disk and nothing is recorded. HDCP / DRM
 content is never bypassed here: if the source shows black, the wall shows black.
@@ -26,10 +30,17 @@ from urllib.parse import quote, urlsplit, urlunsplit
 
 import httpx
 
-SOURCE_TYPES = ("HTTP_SNAPSHOT", "MJPEG", "RTSP", "HLS", "SRT")
-FFMPEG_TYPES = ("RTSP", "HLS", "SRT")
+SOURCE_TYPES = ("HTTP_SNAPSHOT", "MJPEG", "RTSP", "HLS", "SRT", "UDP")
+FFMPEG_TYPES = ("RTSP", "HLS", "SRT", "UDP")
 SCHEMES = {"HTTP_SNAPSHOT": ("http", "https"), "MJPEG": ("http", "https"), "RTSP": ("rtsp", "rtsps"),
-           "HLS": ("http", "https"), "SRT": ("srt",)}
+           "HLS": ("http", "https"), "SRT": ("srt",), "UDP": ("udp", "rtp")}
+TYPE_LABELS = {"HTTP_SNAPSHOT": "HTTP snapshot (one picture per request)", "MJPEG": "MJPEG stream",
+               "RTSP": "RTSP stream (cameras, encoders)", "HLS": "HLS stream", "SRT": "SRT stream",
+               "UDP": "UDP / RTP multicast (IPTV encoders, ZeeVee)"}
+# The only options a UDP / RTP address may carry (FFmpeg udp protocol options): which network card to join the
+# group on, source-specific multicast, and receive buffering. Anything else is refused.
+UDP_OPTIONS = {"localaddr", "sources", "block", "fifo_size", "buffer_size", "overrun_nonfatal", "timeout", "reuse"}
+UDP_DEFAULTS = {"fifo_size": "1000000", "overrun_nonfatal": "1", "buffer_size": "8388608", "timeout": "8000000"}
 MAX_FRAME_BYTES = 8 * 1024 * 1024
 CONNECT_TIMEOUT = 6.0
 SOI, EOI = b"\xff\xd8", b"\xff\xd9"
@@ -99,11 +110,92 @@ def validate_address(source_type: str, address: str) -> str:
         raise SourceError("STREAM ADDRESS IS NOT A VALID URL") from None
     if (u.scheme or "").lower() not in SCHEMES[source_type]:
         raise SourceError(f"{source_type.replace('_', ' ')} NEEDS AN ADDRESS STARTING WITH {' OR '.join(s + '://' for s in SCHEMES[source_type])}")
+    if source_type == "UDP":
+        return _validate_udp(a, u)
     if not u.hostname:
         raise SourceError("STREAM ADDRESS HAS NO HOST")
     if u.username or u.password:
         raise SourceError("DO NOT PUT A USER NAME OR PASSWORD IN THE ADDRESS - ENTER THEM IN THE AUTHENTICATION FIELDS")
     return a
+
+
+def _validate_udp(a: str, u) -> str:
+    """udp://239.1.2.3:5000 (or VLC's udp://@239.1.2.3:5000) with an optional ?localaddr=<this computer's IP>.
+    Returned in the plain form, without the '@'."""
+    import ipaddress
+    from urllib.parse import parse_qsl, urlencode
+    host = u.hostname or ""
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        raise SourceError("A UDP / RTP STREAM NEEDS AN IP ADDRESS, FOR EXAMPLE udp://239.1.1.1:5000") from None
+    if ip.version != 4:
+        raise SourceError("ONLY IPV4 STREAM ADDRESSES ARE SUPPORTED")
+    if ip.is_multicast and ip in ipaddress.ip_network("224.0.0.0/24"):
+        raise SourceError("224.0.0.x IS RESERVED FOR NETWORK PROTOCOLS - USE THE ENCODER'S STREAM ADDRESS")
+    try:
+        port = u.port
+    except ValueError:
+        port = None
+    if not port:
+        raise SourceError("A UDP / RTP STREAM NEEDS A PORT, FOR EXAMPLE udp://239.1.1.1:5000")
+    q = []
+    for k, v in parse_qsl(u.query, keep_blank_values=True):
+        if k not in UDP_OPTIONS:
+            raise SourceError(f"'{k}' IS NOT ALLOWED IN A UDP ADDRESS (ALLOWED: {', '.join(sorted(UDP_OPTIONS))})")
+        if k == "localaddr":
+            try:
+                ipaddress.IPv4Address(v)
+            except ValueError:
+                raise SourceError("THE NETWORK CARD (localaddr) MUST BE THIS COMPUTER'S IPV4 ADDRESS") from None
+        q.append((k, v))
+    return f"{u.scheme.lower()}://{host}:{port}" + (f"?{urlencode(q)}" if q else "")
+
+
+def udp_input_url(url: str) -> str:
+    """The address FFmpeg opens: receive buffering and an 8 s no-data timeout added unless already given."""
+    from urllib.parse import parse_qsl, urlencode
+    u = urlsplit(url)
+    q = dict(parse_qsl(u.query, keep_blank_values=True))
+    for k, v in UDP_DEFAULTS.items():
+        q.setdefault(k, v)
+    if u.scheme == "rtp":     # the rtp protocol takes a smaller option set
+        q = {k: v for k, v in q.items() if k in ("localaddr", "sources", "buffer_size", "timeout", "fifo_size", "overrun_nonfatal")}
+    return urlunsplit((u.scheme, f"{u.hostname}:{u.port}", "", urlencode(q), ""))
+
+
+def local_interfaces() -> list:
+    """This computer's IPv4 addresses (for choosing the network card a multicast is joined on)."""
+    out = []
+    try:
+        import psutil
+        stats = psutil.net_if_stats()
+        for name, addrs in psutil.net_if_addrs().items():
+            up = stats.get(name).isup if stats.get(name) else True
+            for a in addrs:
+                if getattr(a.family, "name", str(a.family)) == "AF_INET" and not a.address.startswith("127."):
+                    out.append({"name": name, "address": a.address, "netmask": a.netmask, "up": bool(up)})
+    except Exception:  # noqa: BLE001 - psutil missing or an odd adapter: offer none rather than fail
+        return []
+    return sorted(out, key=lambda x: (not x["up"], x["name"].lower(), x["address"]))
+
+
+def explain_ffmpeg_error(source_type: str, text: str, url: str = "") -> str:
+    """Turn FFmpeg's last error line into something an engineer can act on."""
+    t = (text or "").lower()
+    if source_type == "UDP":
+        where = safe_label(url) if url else "THE STREAM ADDRESS"
+        if not t or "timed out" in t or "end of file" in t or "no output" in t or "input/output error" in t:
+            return (f"NOTHING ARRIVED ON {where} IN 8 SECONDS. CHECK THE ENCODER SENDS TO THIS ADDRESS AND PORT, THAT THIS "
+                    "COMPUTER IS ON THE STREAM'S VLAN (OR MULTICAST IS ROUTED TO IT, IGMP), THE RIGHT NETWORK CARD IS "
+                    "CHOSEN, AND WINDOWS FIREWALL ALLOWS FFMPEG TO RECEIVE (INBOUND UDP)")
+        if "cannot assign requested address" in t or "invalid argument" in t:
+            return "THE CHOSEN NETWORK CARD CANNOT JOIN THIS STREAM - CHOOSE THE CARD ON THE STREAM'S VLAN"
+        if "address already in use" in t or "only one usage" in t:
+            return "ANOTHER PROGRAM ON THIS COMPUTER IS ALREADY RECEIVING ON THIS PORT WITHOUT SHARING IT"
+        if "could not find codec parameters" in t or "invalid data" in t:
+            return "PACKETS ARRIVED BUT THEY ARE NOT A VIDEO TRANSPORT STREAM FFMPEG CAN READ - CHECK THE ENCODER'S OUTPUT FORMAT"
+    return ""
 
 
 def safe_label(address: str) -> str:
@@ -208,7 +300,16 @@ def ffmpeg_command(ffmpeg: str, source_type: str, url: str, fps: float, width: i
            "-protocol_whitelist", "tcp,udp,rtp,rtsp,rtsps,tls,http,https,srt,crypto,hls"]
     if source_type == "RTSP":
         cmd += ["-rtsp_transport", "tcp"]
-    cmd += ["-i", url, "-an", "-vf", f"fps={fps:g},scale={int(width)}:-2", "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "6", "-"]
+    vf = f"fps={fps:g},scale={int(width)}:-2"
+    if source_type == "UDP":
+        # an encoder's transport stream: give FFmpeg enough to find the programme (MPEG-2 1080 at ~20 Mbps), take
+        # the first video track, and deinterlace only frames the encoder marks as interlaced (1080i inputs)
+        cmd += ["-fflags", "+discardcorrupt", "-analyzeduration", "1500000", "-probesize", "6000000"]
+        url = udp_input_url(url)
+        vf = f"yadif=deint=interlaced,{vf}"
+        cmd += ["-i", url, "-map", "0:v:0", "-an", "-sn", "-vf", vf, "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "6", "-"]
+        return cmd
+    cmd += ["-i", url, "-an", "-vf", vf, "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "6", "-"]
     return cmd
 
 
@@ -224,8 +325,8 @@ def iter_ffmpeg(source_type: str, url: str, auth: Auth, fps: float, width: int, 
                 holder: Optional[list] = None) -> Iterator[bytes]:
     ff = find_ffmpeg()
     if not ff:
-        raise SourceError("FFMPEG IS NOT INSTALLED - RTSP, HLS AND SRT NEED IT")
-    cmd = ffmpeg_command(ff, source_type, with_credentials(url, auth), fps, width)
+        raise SourceError("FFMPEG IS NOT INSTALLED - RTSP, HLS, SRT AND UDP NEED IT")
+    cmd = ffmpeg_command(ff, source_type, url if source_type == "UDP" else with_credentials(url, auth), fps, width)
     kw = {"creationflags": 0x08000000} if os.name == "nt" else {}      # CREATE_NO_WINDOW
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, **kw)
     if holder is not None:
@@ -256,5 +357,8 @@ def iter_ffmpeg(source_type: str, url: str, auth: Auth, fps: float, width: int, 
     if not stop.is_set():
         msg = (err[0].decode("utf-8", "replace") if err else "").strip().splitlines()
         hint = msg[-1][:120] if msg else "NO OUTPUT"
+        plain = explain_ffmpeg_error(source_type, "\n".join(msg[-4:]) if msg else "", url)
+        if plain:
+            raise SourceError(plain)
         from app.services.redaction import redact
         raise SourceError(f"FFMPEG STOPPED: {redact(hint)}")

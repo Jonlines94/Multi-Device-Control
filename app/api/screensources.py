@@ -86,7 +86,8 @@ def _device(request: Request, device_id: int) -> Dict[str, Any]:
 def environment() -> Dict[str, Any]:
     ok, why = apple_capture.available()
     return {"ffmpeg": nv.ffmpeg_status(), "apple_native": {"available": ok, "note": why},
-            "modes": list(store.MODES), "types": list(nv.SOURCE_TYPES), "ffmpeg_types": list(nv.FFMPEG_TYPES)}
+            "modes": list(store.MODES), "types": list(nv.SOURCE_TYPES), "ffmpeg_types": list(nv.FFMPEG_TYPES),
+            "type_labels": nv.TYPE_LABELS, "interfaces": nv.local_interfaces()}
 
 
 @router.get("")
