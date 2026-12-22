@@ -437,7 +437,7 @@ function googleBox() {
           try { G.shot[d.id] = (await api.post(`/google-adb/${d.id}/test`, {})).image; draw(); } catch (e) { toast(e.message, 'error'); }
         }) : null,
         paired ? btn('Live test', async () => {
-          toast('Testing the live picture on the TV - about 20 seconds', 'info');
+          toast('Testing the live picture and timing the delay - about a minute. Keep live TV or a video playing on the TV.', 'info');
           try { G.live[d.id] = await api.post(`/google-adb/${d.id}/live-test`, {}); draw(); } catch (e) { toast(e.message, 'error'); }
         }) : null,
         paired ? btn('Forget', async () => {

@@ -489,14 +489,14 @@ class GoogleAdbScreenSource(FrameSource):
         self._publish(data)
 
     def _keepalive(self, done: threading.Event, gate) -> None:
-        """Shows a held (too-soon) frame when its turn comes, and repeats the last frame while the picture is still
-        (screenrecord sends nothing then) so the tile is not 'stale'."""
+        """Shows a held (too-soon) frame when its turn comes, and repeats the last frame every second while the picture
+        is still (the TV sends nothing then), so the feed stays continuous and never looks paused or stale."""
         while not done.wait(0.03):
             with self._gate_lock:
                 f = gate.due(time.monotonic())
             if f is not None:
                 self._publish_live(f)
-            elif self._live and getattr(self, "_last_data", None) and time.monotonic() - self._last_at > 4:
+            elif self._live and getattr(self, "_last_data", None) and time.monotonic() - self._last_at > 1:
                 self._last_at = time.monotonic()
                 self._publish(self._last_data)
 

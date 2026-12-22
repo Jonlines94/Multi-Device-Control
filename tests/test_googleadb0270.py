@@ -227,7 +227,7 @@ def test_scrcpy_server_streams_live_with_steady_frames(scrcpy, monkeypatch):
     st = scrcpy.get()
     assert methods[0] == "scrcpy" and st["pushed"] == ga.SCRCPY_REMOTE
     args = st["scrcpy_args"]
-    assert "raw_stream=true" in args and "tunnel_forward=true" in args and "audio=false" in args and "control=false" in args
+    assert "send_frame_meta=true" in args and "tunnel_forward=true" in args and "audio=false" in args and "control=false" in args
     assert "3.3.4" in args and any(x.startswith("max_fps=") for x in args)
     gaps = [b - a for a, b in zip(frames[1:], frames[2:])]
     assert max(gaps) < 0.5, f"frames must keep flowing ({max(gaps):.2f} s gap)"
@@ -269,12 +269,12 @@ def test_scrcpy_waits_for_a_slow_encoder_instead_of_hanging_up(scrcpy, monkeypat
 def test_a_tv_that_aborts_one_start_method_gets_the_next_and_it_is_remembered(scrcpy, monkeypatch):
     """The Google TV Streamer printed 'Aborted' for the first start method (0.27.4): the next one is tried."""
     ga.pair(TV, 37001, "123456", connect_port=41234, wifi_ip=WIFI)
-    scrcpy.put(abort_variants=["args"])
+    scrcpy.put(abort_variants=["framed", "args"])
     stop, methods = threading.Event(), []
     f = next(ga.iter_live_best(TV, 6, 320, stop, on_method=methods.append))
     stop.set()
     assert f[:2] == b"\xff\xd8" and "screenrecord" not in " ".join(methods)
-    assert scrcpy.get()["variants_tried"][:2] == ["args", "quoted"]
+    assert scrcpy.get()["variants_tried"][:3] == ["framed", "args", "quoted"]
     assert ga.device_pairing(41)["live_variant"] == "quoted"
     assert ga._variant_order(TV)[0] == "quoted"          # next time it starts with what worked
 
@@ -297,10 +297,11 @@ def test_live_test_reports_each_method_and_the_tv_log_when_all_fail(scrcpy, env)
     assert r["ro.product.model"] == "Google TV Streamer" and r["server"]["version"] == "3.3.4"
 
 
-def test_live_test_says_works_and_stops_at_the_first_good_method(scrcpy):
+def test_live_test_says_works_and_stops_at_the_first_good_method(scrcpy, monkeypatch):
     ga.pair(TV, 37001, "123456", connect_port=41234, wifi_ip=WIFI)
+    monkeypatch.setattr(ga, "tune_live", lambda d, v: {"timings": [], "chosen": None, "delay_s": None})
     r = ga.live_test(TV)
-    assert r["result"].startswith("WORKS (args") and len(r["attempts"]) == 1 and r["attempts"][0]["pictures"] > 5
+    assert r["result"].startswith("WORKS (framed") and len(r["attempts"]) == 1 and r["attempts"][0]["pictures"] > 5
 
 
 def test_second_session_still_starts_with_the_fast_method(scrcpy):
@@ -379,3 +380,61 @@ def test_a_slow_computer_never_builds_up_a_delay(scrcpy, monkeypatch, tmp_path):
 def test_encoder_asks_for_a_full_picture_every_second():
     cmd = ga.scrcpy_commands("adb", "s", "5.1", "0abc", 1280, 30, 6000000, "args")
     assert "video_codec_options=i-frame-interval:int=1,priority:int=0" in cmd
+
+
+def test_framed_stream_is_the_default_and_frames_are_complete(scrcpy):
+    ga.pair(TV, 37001, "123456", connect_port=41234, wifi_ip=WIFI)
+    stop, methods = threading.Event(), []
+    f = next(ga.iter_live_best(TV, 6, 320, stop, on_method=methods.append))
+    stop.set()
+    st = scrcpy.get()
+    assert f[:2] == b"\xff\xd8" and st["variants_tried"][0] == "framed"
+    args = st["scrcpy_args"]
+    assert "send_frame_meta=true" in args and "raw_stream=true" not in args and "send_dummy_byte=false" in args
+
+
+def test_a_server_that_does_not_frame_falls_back_to_the_raw_stream(scrcpy):
+    """If this scrcpy version does not frame (unknown option names), the plain stream is used - no slow fallback."""
+    ga.pair(TV, 37001, "123456", connect_port=41234, wifi_ip=WIFI)
+    scrcpy.put(framed_unsupported=True)           # the server ignores the framing and sends raw H.264
+    stop, methods = threading.Event(), []
+    f = next(ga.iter_live_best(TV, 6, 320, stop, on_method=methods.append))
+    stop.set()
+    assert f[:2] == b"\xff\xd8" and "screenrecord" not in " ".join(methods)
+    assert scrcpy.get()["variants_tried"][:2] == ["framed", "args"]
+
+
+def test_framed_packets_join_codec_config_to_the_next_frame():
+    fp = ga.FramedPackets()
+    pkt = lambda flags, d: flags.to_bytes(8, "big") + len(d).to_bytes(4, "big") + d     # noqa: E731
+    data = pkt(1 << 63, b"SPSPPS") + pkt(1 << 62, b"IDR") + pkt(0, b"P1")
+    out = []
+    for i in range(0, len(data), 5):
+        out += fp.feed(data[i:i + 5])
+    assert out == [(True, b"SPSPPSIDR"), (False, b"P1")]
+    with pytest.raises(ValueError):
+        ga.FramedPackets().feed(b"\x00\x00\x00\x01\x67" + b"x" * 20)   # raw H.264 is not framed
+
+
+def test_delay_is_found_by_matching_a_still_from_the_tv(tmp_path):
+    """The still taken on the TV is frame 12 of a moving picture; it arrived 1.4 s after the still was taken."""
+    import subprocess
+    ff = nv.find_ffmpeg()
+    if not ff:
+        pytest.skip("ffmpeg needed")
+    r = subprocess.run([ff, "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=10", "-frames:v", "30",
+                        "-f", "image2pipe", "-c:v", "mjpeg", "-"], capture_output=True, check=True)
+    jpgs, buf = [], r.stdout
+    while True:
+        a = buf.find(nv.SOI); b = buf.find(nv.EOI, a + 2)
+        if a < 0 or b < 0:
+            break
+        jpgs.append(buf[a:b + 2]); buf = buf[b + 2:]
+    png = subprocess.run([ff, "-loglevel", "error", "-f", "image2pipe", "-c:v", "mjpeg", "-i", "-", "-f", "image2pipe",
+                          "-c:v", "png", "-"], input=jpgs[12], capture_output=True, check=True).stdout
+    t_cap = 100.0
+    frames = [(t_cap - 0.4 + i * 0.15, j) for i, j in enumerate(jpgs)]       # frame 12 arrives at t_cap + 1.4
+    delay, note = ga.match_delay(ff, t_cap, frames, png)
+    assert note is None and delay == pytest.approx(1.4, abs=0.01)
+    still = [(t_cap + i * 0.1, jpgs[0]) for i in range(10)]                    # nothing moving: cannot be timed
+    assert ga.match_delay(ff, t_cap, still, png)[1].startswith("THE SCREEN IS TOO STILL")

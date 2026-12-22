@@ -77,7 +77,8 @@ elif cmd == "shell" and any("app_process" in x for x in a):
     a = cmd_parts = " ".join(a).split()
     # a stand-in for scrcpy's server: listens where `adb forward` would and streams raw H.264 to the first client
     import socket
-    variant = "minimal" if "log_level=info" in a else ("quoted" if "nohup" in a else "args")
+    variant = ("minimal" if "log_level=info" in a else "quoted" if "nohup" in a
+               else "framed" if "send_frame_meta=true" in a else "args")
     st.setdefault("variants_tried", []).append(variant)
     if not st.get("on_tv"):
         save(); print("Aborted"); sys.exit(134)          # app_process with a missing class path file
@@ -95,9 +96,48 @@ elif cmd == "shell" and any("app_process" in x for x in a):
     import time as _time
     _time.sleep(float(os.environ.get("FAKE_SCRCPY_DELAY", "0")))   # a real TV's encoder takes a moment to start
     ff = os.environ["FAKE_ADB_FFMPEG"]
-    p = subprocess.Popen([ff, "-hide_banner", "-loglevel", "error", "-re", "-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=30",
+    p = subprocess.Popen([ff, "-hide_banner", "-loglevel", "error", "-re", "-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=" + os.environ.get("FAKE_RATE", "30"),
                           "-t", os.environ.get("FAKE_ADB_SECONDS", "2"), "-c:v", "libx264", "-preset", "ultrafast",
                           "-tune", "zerolatency", "-b:v", "8M", "-g", "60", "-f", "h264", "-"], stdout=subprocess.PIPE)
+    class Framer:                                   # splits raw H.264 into frames like a real encoder's packets
+        def __init__(self):
+            self.buf, self.cur, self.vcl = b"", b"", False
+
+        def feed(self, data):
+            self.buf += data
+            idx, i = [], 0
+            while True:
+                j = self.buf.find(b"\x00\x00\x01", i)
+                if j < 0:
+                    break
+                idx.append(j - 1 if j > 0 and self.buf[j - 1] == 0 else j)
+                i = j + 3
+            out = []
+            for x, y in zip(idx, idx[1:]):
+                nal = self.buf[x:y]
+                k = nal.find(b"\x00\x00\x01") + 3
+                t = nal[k] & 0x1F
+                if t in (1, 5) and (nal[k + 1] & 0x80) and self.vcl:
+                    out.append((b"\x00\x00\x00\x01\x65" in self.cur or b"\x00\x00\x01\x65" in self.cur, self.cur))
+                    self.cur, self.vcl = b"", False
+                elif t not in (1, 5) and self.vcl:
+                    out.append((b"\x00\x00\x00\x01\x65" in self.cur or b"\x00\x00\x01\x65" in self.cur, self.cur))
+                    self.cur, self.vcl = b"", False
+                self.cur += nal
+                self.vcl = self.vcl or t in (1, 5)
+            if idx:
+                self.buf = self.buf[idx[-1]:]
+            return out
+    framer = Framer() if "send_frame_meta=true" in a and not st.get("framed_unsupported") else None
+
+    def framed(key, data):
+        out = b""
+        if key:                                     # codec config (SPS/PPS) goes first as its own packet, flagged
+            k = data.find(b"\x00\x00\x00\x01\x65") if b"\x00\x00\x00\x01\x65" in data else 0
+            if k > 0:
+                cfg, data = data[:k], data[k:]
+                out += ((1 << 63).to_bytes(8, "big") + len(cfg).to_bytes(4, "big") + cfg)
+        return out + (((1 << 62) if key else 0).to_bytes(8, "big") + len(data).to_bytes(4, "big") + data)
     try:
         first = True
         while True:
@@ -106,6 +146,10 @@ elif cmd == "shell" and any("app_process" in x for x in a):
                 break
             if first and os.environ.get("FAKE_FIRST_BYTE_FILE"):
                 open(os.environ["FAKE_FIRST_BYTE_FILE"], "w").write(repr(_time.time())); first = False
+            if framer is not None:
+                b = b"".join(framed(k, d) for k, d in framer.feed(b))
+                if not b:
+                    continue
             conn.sendall(b)
     except OSError:
         pass

@@ -18,6 +18,7 @@ export const diagnosticsPage = {
   after: 0,
   render(root) {
     if (!deviceById(this.deviceId)) this.deviceId = (state.devices[0] || {}).id || null;
+    this._selSig = null;
     this.select = h('select', { 'aria-label': 'Device', onchange: (e) => { this.deviceId = Number(e.target.value); this.snapshot = null; this.conn = null; this.remoteTest.reset(); this.keyboardTest.reset(); this.imeTest.reset(); this.transportTest.reset(); this.prov.reset(); if (this.provOpen) this.prov.load(); this.renderBody(); this.pollConn(); } });
     this.body = h('div');
     this.connBox = h('div');
@@ -102,6 +103,13 @@ export const diagnosticsPage = {
     });
   },
   fillSelect() {
+    // 0.27.8: the fleet refresh fired this every few seconds, closing the open list and snapping back to the first
+    // device, so another device could not be chosen. Rebuild only when the device list really changed, and never
+    // while the list is in use.
+    const sig = state.devices.map((d) => `${d.id}|${d.room_name}|${d.ip}`).join(';');
+    if (sig === this._selSig && this.select.options.length) return;
+    if (document.activeElement === this.select && this.select.options.length) return;
+    this._selSig = sig;
     clear(this.select);
     if (!state.devices.length) { this.select.append(h('option', { value: '', text: 'No devices in fleet' })); return; }
     state.devices.forEach((d) => this.select.append(h('option', { value: d.id, text: `${d.room_name}  –  ${d.ip}`, selected: d.id === this.deviceId })));

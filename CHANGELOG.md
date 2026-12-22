@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.27.8 - Google TV delay measured on the TV itself; Diagnostics device picker fixed
+* **Live test now measures the real delay.** It takes a still on the TV itself (what is on screen at that moment)
+  and times when that picture arrives in the live view. It then tries three encoder settings - tuned, the TV
+  encoder's own defaults, and Android's software encoder (some TV hardware encoders hold seconds of video) - and
+  keeps the quickest for that TV. Needs live TV or a video playing.
+* **Nothing is held back waiting for the next frame.** scrcpy now marks where each frame ends (framed stream), and
+  every frame is followed by an end-of-frame marker so the decoder shows it at once. Before, each picture waited
+  for the next one - long waits when the screen hardly changes. Servers that do not frame fall back to the plain
+  stream automatically.
+* **A still screen keeps the feed going:** the last picture is repeated every second (was 4 s), so the view never
+  looks paused.
+* **Diagnostics: the device list can be changed again.** It was rebuilt on every fleet refresh, which closed it and
+  snapped back to the first device.
+
 ## 0.27.7 - Live keyboard fixed on Google TV and Apple TV; Google TV live view stays live
 **Keyboard**
 * **Google TV: typing no longer replaces the previous letters.** A Remote v2 text edit carries the whole field

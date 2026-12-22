@@ -578,30 +578,67 @@ def _free_port() -> int:
         return so.getsockname()[1]
 
 
-LIVE_VARIANTS = ("args", "quoted", "minimal")
+LIVE_VARIANTS = ("framed", "args", "quoted", "minimal")
+ENCODER_PROFILES = ("tuned", "plain", "software")      # tried by Live test; the quickest is kept per TV
+SOFTWARE_ENCODER = "c2.android.avc.encoder"            # Android's own software H.264 encoder (on every Android 10+ TV)
+AUD = b"\x00\x00\x00\x01\x09\xf0"                   # H.264 access-unit delimiter: tells the decoder a frame is complete NOW
 
 
 def scrcpy_commands(adb: str, serial: str, version: str, scid: str, max_size: int, max_fps: int, bitrate: int,
-                    variant: str = "args") -> List[str]:
-    """How the server is started. "args": each part its own argument (scrcpy's own client does this);
-    "quoted": one quoted shell line with nohup (the fix reported for 'Aborted' when started by another program over
-    network ADB); "minimal": quoted, scrcpy's defaults for codec / size / rate / bit rate."""
+                    variant: str = "args", profile: str = "tuned") -> List[str]:
+    """How the server is started.
+    "framed": scrcpy marks where every frame ends (frame headers) - nothing is held back waiting for the next frame;
+    "args": raw stream, each part its own argument; "quoted": one quoted shell line with nohup (the fix reported for
+    'Aborted' over network ADB); "minimal": quoted, scrcpy's defaults.
+    profile: "tuned" = a full picture every second + real-time priority, "plain" = the TV encoder's own defaults,
+    "software" = Android's software encoder (some TV hardware encoders hold several seconds of video)."""
     base = [f"CLASSPATH={SCRCPY_REMOTE}", "app_process", "/", "com.genymobile.scrcpy.Server", version, f"scid={scid}",
-            "tunnel_forward=true", "audio=false", "control=false", "raw_stream=true"]
-    # cleanup=false: scrcpy's clean-up DELETES the server file when a session ends, so the next start (tile -> big
-    # view, a restart) ran a missing file and Android aborted it - the 0.27.4 "Aborted". The file simply stays in
-    # the TV's temp folder.
-    # i-frame-interval 1 s (scrcpy's default is 10): when the app has to skip ahead to stay live, the next full
-    # picture is never more than a second away. priority 0 = real-time encoding (a standard Android codec key).
-    tuned = ["log_level=warn", "cleanup=false", "video_codec=h264", f"max_size={int(max_size)}", f"max_fps={int(max_fps)}",
-             f"video_bit_rate={int(bitrate)}", "video_codec_options=i-frame-interval:int=1,priority:int=0"]
-    if variant == "args":
-        return [adb, "-s", serial, "shell", *base, *tuned]
+            "tunnel_forward=true", "audio=false", "control=false"]
+    stream = (["send_device_meta=false", "send_dummy_byte=false", "send_stream_meta=false", "send_frame_meta=true"]
+              if variant == "framed" else ["raw_stream=true"])
+    tuned = ["log_level=warn", "cleanup=false", "video_codec=h264", f"max_size={int(max_size)}", f"video_bit_rate={int(bitrate)}"]
+    if profile == "tuned":
+        tuned += [f"max_fps={int(max_fps)}", "video_codec_options=i-frame-interval:int=1,priority:int=0"]
+    elif profile == "software":
+        tuned += [f"max_fps={int(max_fps)}", f"video_encoder={SOFTWARE_ENCODER}", "video_codec_options=i-frame-interval:int=1"]
+    if variant in ("framed", "args"):
+        return [adb, "-s", serial, "shell", *base, *stream, *tuned]
     if variant == "quoted":
-        line = " ".join([base[0], "nohup", *base[1:], *tuned])
+        line = " ".join([base[0], "nohup", *base[1:], *stream, *tuned])
     else:
-        line = " ".join([base[0], "nohup", *base[1:], "log_level=info", "cleanup=false"])
+        line = " ".join([base[0], "nohup", *base[1:], *stream, "log_level=info", "cleanup=false"])
     return [adb, "-s", serial, "shell", line]
+
+
+class FramedPackets:
+    """Reads scrcpy's framed stream: a 12-byte header (8-byte big-endian PTS with flags - bit 63 = codec config,
+    bit 62 = key frame - then a 4-byte size) before each packet. Yields (key_frame, data) with the codec config
+    joined to the frame after it. Raises ValueError if the bytes are not framed (so the caller can fall back)."""
+
+    def __init__(self) -> None:
+        self.buf = bytearray()
+        self.config = b""
+
+    def feed(self, data: bytes) -> List[Tuple[bool, bytes]]:
+        self.buf += data
+        out: List[Tuple[bool, bytes]] = []
+        while len(self.buf) >= 12:
+            flags = int.from_bytes(self.buf[0:8], "big")
+            size = int.from_bytes(self.buf[8:12], "big")
+            if size <= 0 or size > 16 * 1024 * 1024:
+                raise ValueError("not a framed stream")
+            if len(self.buf) < 12 + size:
+                break
+            pkt = bytes(self.buf[12:12 + size])
+            del self.buf[:12 + size]
+            if flags & (1 << 63):
+                self.config += pkt
+                continue
+            key = bool(flags & (1 << 62))
+            if self.config:
+                pkt, self.config = self.config + pkt, b""
+            out.append((key, pkt))
+        return out
 
 
 class LiveStartError(AdbError):
@@ -745,7 +782,8 @@ class LiveQueue:
 
 def iter_live_scrcpy(device: Dict[str, Any], width: int, stop: threading.Event, keep: Callable[[], bool] = lambda: True,
                      expanded: bool = False, max_fps: int = 30, variant: str = "args",
-                     stats: Optional[Dict[str, Any]] = None) -> Iterator[bytes]:
+                     stats: Optional[Dict[str, Any]] = None, profile: Optional[str] = None,
+                     small: bool = False) -> Iterator[bytes]:
     """Live JPEG frames through scrcpy's server: steady, low latency. Raises AdbError when it cannot start."""
     import random
     adb, ff, srv = find_adb(), nv.find_ffmpeg(), scrcpy_server()
@@ -772,9 +810,15 @@ def iter_live_scrcpy(device: Dict[str, Any], width: int, stop: threading.Event, 
         raise AdbError("COULD NOT OPEN THE SCREEN TUNNEL TO THE TV")
     # encode at the size that is shown: the big view is 1280 wide, tiles 640 (less to send, decode and convert)
     max_size, bitrate = (1280, 6_000_000) if expanded else (960, 2_500_000)
+    if small:
+        max_size, bitrate = (640, 1_500_000)
+    if profile is None:
+        profile = (device_pairing(int(device["id"])) or {}).get("live_profile") or "tuned"
+        if profile not in ENCODER_PROFILES:
+            profile = "tuned"
     env = adb_env()
     # stdin stays OPEN (a pipe we never write to): an input that ends at once can end the remote session
-    server = subprocess.Popen(scrcpy_commands(adb, serial, version, scid, max_size, max_fps, bitrate, variant),
+    server = subprocess.Popen(scrcpy_commands(adb, serial, version, scid, max_size, max_fps, bitrate, variant, profile),
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.PIPE, env=env, **NO_WINDOW)
     srv_out: List[bytes] = []
 
@@ -805,7 +849,8 @@ def iter_live_scrcpy(device: Dict[str, Any], width: int, stop: threading.Event, 
             raise LiveStartError("THE SCREEN SERVER DID NOT START ON THE TV" + (f" ({why.splitlines()[-1][:140]})" if why else ""), why)
         dec = subprocess.Popen(dec_cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **NO_WINDOW)
 
-        splitter, live = AnnexBFrames(), LiveQueue()
+        splitter = FramedPackets() if variant == "framed" else AnnexBFrames()
+        live = LiveQueue()
 
         def reader() -> None:          # the TV's stream is read AT ONCE, so nothing waits in the network buffers
             try:
@@ -817,7 +862,10 @@ def iter_live_scrcpy(device: Dict[str, Any], width: int, stop: threading.Event, 
                         break
                     for idr, fr in splitter.feed(b):
                         live.put(idr, fr)
-            except (OSError, ValueError):
+            except ValueError:
+                if stats is not None:
+                    stats["not_framed"] = True
+            except OSError:
                 pass
             finally:
                 live.close()
@@ -830,7 +878,7 @@ def iter_live_scrcpy(device: Dict[str, Any], width: int, stop: threading.Event, 
                         if live.closed:
                             break
                         continue
-                    dec.stdin.write(fr)
+                    dec.stdin.write(fr + AUD)      # the delimiter makes the decoder finish this frame NOW, not when the next arrives
                     dec.stdin.flush()
             except (OSError, ValueError):
                 pass
@@ -956,6 +1004,10 @@ def iter_live_best(device: Dict[str, Any], fps: float, width: int, stop: threadi
                 errors.append(f"{v}: {exc}")
                 log.warning("scrcpy start method '%s' failed: %s %s", v, exc, getattr(exc, "output", "")[-600:])
                 continue
+            if got == 0 and not stop.is_set() and keep():      # connected but no picture came: try the next method
+                errors.append(f"{v}: NO PICTURE")
+                log.warning("scrcpy start method '%s' gave no picture", v)
+                continue
             break
         if variant:
             runs = 1
@@ -986,6 +1038,96 @@ def iter_live_best(device: Dict[str, Any], fps: float, width: int, stop: threadi
     elif on_method:
         on_method("screenrecord:SCRCPY SERVER IS NOT IN THIS INSTALL")
     yield from iter_live(device, fps, width, stop, keep, expanded, on_restart)
+
+
+def _tiny_gray(ff: str, data: bytes, fmt: str, count: int) -> List[bytes]:
+    """Images -> 32x18 greyscale thumbnails (one FFmpeg run for a whole batch)."""
+    r = subprocess.run([ff, "-hide_banner", "-loglevel", "error", "-f", "image2pipe", "-c:v", fmt, "-i", "-",
+                        "-vf", "scale=32:18:flags=area,format=gray", "-f", "rawvideo", "-"],
+                       input=data, capture_output=True, timeout=60, check=False, **NO_WINDOW)
+    raw = r.stdout or b""
+    return [raw[i * 576:(i + 1) * 576] for i in range(min(count, len(raw) // 576))]
+
+
+def match_delay(ff: str, t_cap: float, frames: List[Tuple[float, bytes]], png: bytes) -> Tuple[Optional[float], Optional[str]]:
+    """When did the picture in `png` (taken on the TV at t_cap) arrive among the live `frames` [(arrival, jpeg)]?"""
+    cand = [(t, f) for t, f in frames if t >= t_cap - 0.5]
+    thumbs = _tiny_gray(ff, b"".join(f for _t, f in cand), "mjpeg", len(cand))
+    ref = (_tiny_gray(ff, png, "png", 1) or [b""])[0]
+    if not thumbs or len(ref) != 576:
+        return None, "COULD NOT COMPARE THE PICTURES"
+    sads = [sum(abs(a - b) for a, b in zip(ref, th)) for th in thumbs]
+    best = min(range(len(sads)), key=sads.__getitem__)
+    median = sorted(sads)[len(sads) // 2]
+    if median == 0 or sads[best] > 0.6 * median:
+        return None, "THE SCREEN IS TOO STILL TO TIME - PLAY LIVE TV OR A VIDEO AND RUN IT AGAIN"
+    return round(max(0.0, cand[best][0] - t_cap), 2), None
+
+
+def measure_delay(device: Dict[str, Any], variant: str, profile: str, watch_s: float = 7.0) -> Dict[str, Any]:
+    """The REAL delay on this TV: a still taken on the TV itself (adb screencap = what is on screen at that moment)
+    is matched against the live stream; the delay is when that picture arrived in the stream. Needs something
+    moving on screen (live TV or a video) - a still menu cannot be timed."""
+    ff = nv.find_ffmpeg()
+    serial = serial_for(device)
+    stop = threading.Event()
+    frames: List[Tuple[float, bytes]] = []
+    out: Dict[str, Any] = {"method": variant, "encoder": profile}
+    stats: Dict[str, Any] = {}
+    t_cap: Optional[float] = None
+    png: Optional[bytes] = None
+    t0 = time.monotonic()
+
+    def shoot() -> None:
+        nonlocal t_cap, png
+        t_cap = time.monotonic()
+        try:
+            r = run(["-s", serial, "exec-out", "screencap", "-p"], timeout=15, binary=True)
+            png = r.stdout if (r.stdout or b"").startswith(b"\x89PNG") else None
+        except AdbError:
+            png = None
+    shooter: Optional[threading.Thread] = None
+    try:
+        for f in iter_live_scrcpy(device, 320, stop, lambda: True, False, 30, variant, stats, profile, small=True):
+            now = time.monotonic()
+            frames.append((now, f))
+            if shooter is None and now - t0 > 3.0 and len(frames) > 3:      # let the stream settle first
+                shooter = threading.Thread(target=shoot, daemon=True)
+                shooter.start()
+            if t_cap is not None and now - t_cap > watch_s:
+                break
+            if now - t0 > watch_s + 12:
+                break
+    except AdbError as exc:
+        out.update(ok=False, error=str(exc))
+        return out
+    finally:
+        stop.set()
+    if shooter is not None:
+        shooter.join(timeout=15)
+    out["pictures"] = len(frames)
+    span = (frames[-1][0] - frames[0][0]) if len(frames) > 1 else 0
+    out["fps"] = round((len(frames) - 1) / span, 1) if span > 0 else 0
+    if stats.get("not_framed"):
+        out.update(ok=False, error="THE SERVER DID NOT SEND A FRAMED STREAM")
+        return out
+    if not frames or png is None or t_cap is None or not ff:
+        out.update(ok=bool(frames), delay_s=None, note="COULD NOT TAKE A STILL ON THE TV TO TIME AGAINST")
+        return out
+    delay, note = match_delay(ff, t_cap, frames, png)
+    out.update(ok=True, delay_s=delay, **({"note": note} if note else {}))
+    return out
+
+
+def tune_live(device: Dict[str, Any], variant: str) -> Dict[str, Any]:
+    """Time each encoder profile on this TV and keep the quickest (with something moving on screen)."""
+    results = [measure_delay(device, variant, p) for p in ENCODER_PROFILES]
+    timed = [r for r in results if r.get("ok") and r.get("delay_s") is not None]
+    best = min(timed, key=lambda r: r["delay_s"]) if timed else None
+    if best:
+        _remember(int(device["id"]), live_profile=best["encoder"])
+    return {"timings": results, "chosen": best["encoder"] if best else None,
+            "delay_s": best["delay_s"] if best else None}
 
 
 def live_test(device: Dict[str, Any]) -> Dict[str, Any]:
@@ -1019,7 +1161,7 @@ def live_test(device: Dict[str, Any]) -> Dict[str, Any]:
                     break
             stop.set()
             span = time.monotonic() - t0 - rec.get("first_picture_s", 0)
-            rec.update(ok=n > 0, pictures=n, fps=round(n / max(span, 0.1), 1) if n else 0)
+            rec.update(ok=n > 0, pictures=n, fps=round((n - 1) / span, 1) if n > 1 and span > 0 else 0)
         except AdbError as exc:
             stop.set()
             rec.update(ok=False, error=str(exc), output=getattr(exc, "output", "")[-3000:])
@@ -1033,7 +1175,16 @@ def live_test(device: Dict[str, Any]) -> Dict[str, Any]:
             _remember(int(device["id"]), live_variant=v)
             break
     ok = next((a for a in out["attempts"] if a.get("ok")), None)
-    out["result"] = f"WORKS ({ok['method']}, first picture in {ok['first_picture_s']} s, {ok['fps']} pictures a second)" if ok else "THE SCREEN SERVER DID NOT START"
     if not ok:
+        out["result"] = "THE SCREEN SERVER DID NOT START"
         out["tv_log"] = tv_log(serial)
+        return out
+    out["delay"] = tune_live(device, ok["method"])
+    d = out["delay"]
+    if d["chosen"]:
+        out["result"] = (f"WORKS ({ok['method']}, first picture in {ok['first_picture_s']} s). Delay behind the TV: "
+                         f"{d['delay_s']} s with the '{d['chosen']}' encoder - now used for this TV")
+    else:
+        why = next((t.get("note") or t.get("error") for t in d["timings"] if t.get("note") or t.get("error")), "")
+        out["result"] = f"WORKS ({ok['method']}, first picture in {ok['first_picture_s']} s). Delay not measured: {why}"
     return out
