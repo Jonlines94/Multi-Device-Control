@@ -197,4 +197,4 @@ def test_wall_shape_fills_the_window_0279():
     from pathlib import Path
     js = (Path(__file__).resolve().parent.parent / "app/static/js/screenwall.js").read_text(encoding="utf-8")
     assert "function bestShape(" in js and "new ResizeObserver(() => fitGrid())" in js
-    assert "fitGrid();" in js.split("function draw")[1].split("function deviceFor")[0]
+    assert "fitGrid();" in js.split("function draw() {")[1].split("function deviceFor")[0]
