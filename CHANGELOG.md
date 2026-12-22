@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.27.11 - Google TV Clear TV field works
+* **Clear TV field** on a Google TV (typing over ADB) now jumps to the end of the text and deletes back to empty.
+  0.27.10 used Ctrl+A, which many TV text boxes (the Streamer's included) do not support.
+
 ## 0.27.10 - Google TV keyboard types over ADB
 * **Google TVs set up for screen view now type through their ADB link** - Android's own `input text`, like a USB
   keyboard plugged into the TV. Typing, paste, Backspace and the new **Clear TV field** work in any app's text box.

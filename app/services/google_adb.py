@@ -1201,7 +1201,8 @@ def live_test(device: Dict[str, Any]) -> Dict[str, Any]:
 # depend on the TV's remote-keyboard link at all. One shell is kept open per TV, so a batch of letters arrives
 # without starting a new command each time. Android's `input text` takes plain ASCII only: anything else falls
 # back to the Remote v2 keyboard. Text is never logged - only its length.
-KEY_DEL, KEY_ENTER, KEY_CTRL_LEFT, KEY_A = 67, 66, 113, 29
+KEY_DEL, KEY_ENTER, KEY_CTRL_LEFT, KEY_A, KEY_MOVE_END, KEY_FORWARD_DEL = 67, 66, 113, 29, 123, 112
+CLEAR_PRESSES = 120
 _typers: Dict[str, "AdbTyper"] = {}
 _typers_lock = threading.Lock()
 
@@ -1282,10 +1283,9 @@ def press_keys(device: Dict[str, Any], keycode: int, count: int = 1) -> None:
 
 
 def clear_field(device: Dict[str, Any]) -> None:
-    """Select all (Ctrl+A) and delete - what a USB keyboard does."""
-    t = typer_for(device)
-    t.send(f"input keycombination {KEY_CTRL_LEFT} {KEY_A}")
-    t.send(f"input keyevent {KEY_DEL}")
+    """Empty the open text box: jump to the end of its text, then Delete until it is empty. (0.27.10 used Ctrl+A,
+    which many TV text boxes do not support - the Streamer's did nothing.) Works in any box; one shell line."""
+    typer_for(device).send(f"input keyevent {KEY_MOVE_END} " + " ".join([str(KEY_DEL)] * CLEAR_PRESSES))
 
 
 def can_type(device: Dict[str, Any]) -> bool:

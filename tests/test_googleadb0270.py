@@ -480,7 +480,9 @@ def test_google_tv_backspace_and_clear_over_adb(env, adb):
     ids = {"device_id": d["id"], "expected_ip": d["ip"]}
     assert env.client.post("/api/text/key", json={**ids, "key": "backspace", "count": 3}).json()["via"] == "adb"
     assert env.client.post("/api/text/clear", json=ids).json()["ok"]
-    assert _lines(adb, 3)[:3] == ["input keyevent 67 67 67", "input keycombination 113 29", "input keyevent 67"]
+    got = _lines(adb, 2)[:2]
+    assert got[0] == "input keyevent 67 67 67"
+    assert got[1].startswith("input keyevent 123 67 ") and got[1].count(" 67") == ga.CLEAR_PRESSES   # end, then Delete enough to empty it
 
 
 def test_text_adb_cannot_type_goes_the_old_way_and_unpaired_tvs_are_unchanged(env, adb):
