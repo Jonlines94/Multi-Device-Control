@@ -189,3 +189,12 @@ def test_remote_apps_use_each_platforms_own_id_and_sign_in_reuses_accounts():
     assert "launchTask(app)" in s                    # Apple bundle ID / Google TV package per device
     assert "startSignIn(pick, ids)" in s             # the one gated sign-in entry point
     assert "/apps/catalogue" in s
+
+
+def test_wall_shape_fills_the_window_0279():
+    """0.27.9: the wall picks the number of columns that gives the biggest tiles for the window it is in, and
+    reflows when the window changes (a wall of 10 was always 4 x 3, often with small tiles and half a row empty)."""
+    from pathlib import Path
+    js = (Path(__file__).resolve().parent.parent / "app/static/js/screenwall.js").read_text(encoding="utf-8")
+    assert "function bestShape(" in js and "new ResizeObserver(() => fitGrid())" in js
+    assert "fitGrid();" in js.split("function draw")[1].split("function deviceFor")[0]

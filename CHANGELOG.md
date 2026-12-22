@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.27.9 - The Screen Wall fills the window
+* **A smaller wall now makes bigger tiles.** The wall's shape is chosen for the space it has: the number of
+  columns that gives the biggest tiles in this window (10 screens on a 1920 screen: 4 x 3 at full size; 3 screens:
+  much bigger tiles instead of small ones in a large frame). It reflows when the window is resized and in Wall mode.
+
 ## 0.27.8 - Google TV delay measured on the TV itself; Diagnostics device picker fixed
 * **Live test now measures the real delay.** It takes a still on the TV itself (what is on screen at that moment)
   and times when that picture arrives in the live view. It then tries three encoder settings - tuned, the TV

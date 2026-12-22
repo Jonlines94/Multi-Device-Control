@@ -339,11 +339,37 @@ function draw() {
   clear(W.grid);
   W.tiles = [];
   if (!W.wall) return;
-  const cols = W.wall.columns || 5, rows = W.wall.rows || 5;
-  W.grid.style.setProperty('--cols', String(cols)); W.grid.style.setProperty('--rows', String(rows));
-  W.grid.setAttribute('aria-label', `Screen wall, ${cols} columns by ${rows} rows`);
+  fitGrid();
   W.wall.slot_list.forEach((s) => { const t = buildTile(s); W.tiles.push(t); W.grid.append(t); });
   drawPanel();
+  if (!W.fitObs && W.grid.parentElement) { W.fitObs = new ResizeObserver(() => fitGrid()); W.fitObs.observe(W.grid.parentElement); }
+}
+
+// 0.27.9: the wall's shape is chosen for the space it has - the number of columns that gives the BIGGEST 16:9 tiles
+// for this window (10 screens on a wide monitor: 5 x 2, not 4 x 3 with half a row empty). Reflows on resize and in
+// Wall mode. The stored shape is only the fallback when the space is not known yet.
+function bestShape(n, w, h, gap, strip) {
+  let best = null;
+  for (let cols = 1; cols <= n; cols += 1) {
+    const rows = Math.ceil(n / cols);
+    if ((cols - 1) * rows >= n) continue;                          // a column fewer would hold them all
+    const tw = Math.min((w - (cols - 1) * gap) / cols, ((h - (rows - 1) * gap) / rows - strip) * 16 / 9);
+    const empty = cols * rows - n;
+    if (!best || tw > best.tw + 0.5 || (Math.abs(tw - best.tw) <= 0.5 && empty < best.empty)) best = { cols, rows, tw, empty };
+  }
+  return best;
+}
+function fitGrid() {
+  if (!W.wall || !W.grid) return;
+  const n = Math.max(1, W.wall.slot_list.length);
+  const box = W.grid.parentElement;
+  const cs = getComputedStyle(W.grid);
+  const gap = parseFloat(cs.getPropertyValue('--gap')) || 6, strip = parseFloat(cs.getPropertyValue('--strip')) || 36;
+  const shape = box && box.clientWidth > 50 && box.clientHeight > 50 ? bestShape(n, box.clientWidth, box.clientHeight, gap, strip) : null;
+  const cols = shape ? shape.cols : (W.wall.columns || 5), rows = shape ? shape.rows : (W.wall.rows || 5);
+  if (W.grid.style.getPropertyValue('--cols') === String(cols) && W.grid.style.getPropertyValue('--rows') === String(rows)) return;
+  W.grid.style.setProperty('--cols', String(cols)); W.grid.style.setProperty('--rows', String(rows));
+  W.grid.setAttribute('aria-label', `Screen wall, ${cols} columns by ${rows} rows`);
 }
 
 function deviceFor(s) { return s.device_id != null ? deviceById(s.device_id) : null; }
@@ -613,6 +639,7 @@ export const screenWallPage = {
   async render(root) {
     W.edit = false; W.mode = false;
     document.querySelector('.view').classList.add('view-wall');
+    if (W.fitObs) { W.fitObs.disconnect(); W.fitObs = null; }   // a new page: watch the new stage, not the old one
     W.grid = h('div', { class: 'wall-grid', role: 'group', 'aria-label': 'Screen wall, 5 columns by 5 rows' });
     W.root = h('div', { class: 'wall-page' }, h('div', { class: 'wall-stage' }, W.grid));
     root.append(W.root);
