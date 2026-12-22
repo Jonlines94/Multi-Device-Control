@@ -9,6 +9,7 @@ Design rules (all enforced here, not only in the browser):
 * the same provider text command as normal keyboard input is used (Apple TV: Companion text_append; Google TV: Remote v2 IME)."""
 from __future__ import annotations
 
+import asyncio
 import time
 from typing import Literal, Optional
 
@@ -18,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.api.deps import ApiError, db_of, device_or_404, manager_of
 from app.providers.base import ANDROID_TV
 from app.services.events import console
+from app.services import google_adb
 from app.services.fleet import apply_results
 from app.services.textinput import TextRejected, prepare
 
@@ -52,6 +54,15 @@ def _check_target(row, expected_ip: str) -> None:
 def _log(sensitive: bool, source: str, name: str, n: int, ok: bool, code: str) -> None:
     what = "Sensitive text sent" if sensitive else ("Text typed" if source == "typed" else "Text pasted")
     console.add(f"{what} - {n} characters - {'SUCCESS' if ok else 'FAILED (' + code + ')'}", "ok" if ok else "warn", name)
+
+
+def _adb_typing(row, text: Optional[str] = None) -> bool:
+    """Type over ADB? Only for a Google TV whose screen view is set up, and only text `input text` can type."""
+    try:
+        d = dict(row)
+        return google_adb.can_type(d) and (text is None or google_adb.adb_typeable(text))
+    except Exception:  # noqa: BLE001
+        return False
 
 
 @router.post("/send")
@@ -93,6 +104,20 @@ async def send_text(body: TextSendRequest, request: Request):
         focus, before_len = "ACTIVE", len(current)
         del current
 
+    # 0.27.10: a Google TV set up for screen view types over its ADB link (Android's own `input text`, like a USB
+    # keyboard) - this does not depend on the TV's remote-keyboard link, which stopped delivering text on the Streamer
+    if device.provider == ANDROID_TV and _adb_typing(row, prepared.text):
+        try:
+            await asyncio.to_thread(google_adb.type_text, dict(row), prepared.text)
+        except google_adb.AdbError as exc:
+            return fail("ADB", f"TYPING FAILED - {exc}", focus)
+        ms = int((time.monotonic() - t0) * 1000)
+        _log(body.sensitive, body.source, row["room_name"], n, True, "OK")
+        db.fleet.audit("text_sent", row, {"characters": n, "sensitive": body.sensitive, "source": body.source, "result": "SUCCESS", "via": "adb"})
+        paste = body.source in ("paste", "direct_paste")
+        return {"ok": True, "code": "OK", "message": ("PASTE" if paste else "TEXT") + " TYPED (ADB)", "state": "SENT", "via": "adb",
+                "visual_confirmation_required": True, "focus": focus, "sent": True, "readback": None, "duration_ms": ms, "verify": True, **base}
+
     params = {"text": prepared.text}
     if device.provider == ANDROID_TV and body.source == "typed":
         params["wait"] = 0                      # live typing never stalls on a missing text field: the keyboard panel shows WAITING and nothing is queued behind it
@@ -124,6 +149,13 @@ async def clear_field(body: TextClearRequest, request: Request):
     db, manager = db_of(request), manager_of(request)
     row, device = device_or_404(request, body.device_id)
     _check_target(row, body.expected_ip)
+    if device.provider == ANDROID_TV and _adb_typing(row):
+        try:
+            await asyncio.to_thread(google_adb.clear_field, dict(row))
+        except google_adb.AdbError as exc:
+            return {"ok": False, "code": "ADB", "sent": False, "target": _target(row, device), "message": f"CLEAR FAILED - {exc}"}
+        db.fleet.audit("text_cleared", row, {"result": "SUCCESS", "via": "adb"})
+        return {"ok": True, "code": "OK", "message": "TV FIELD CLEARED (ADB)", "sent": True, "via": "adb", "target": _target(row, device)}
     if device.provider == ANDROID_TV:
         return {"ok": False, "code": "UNSUPPORTED", "sent": False, "target": _target(row, device),
                 "message": "CLEAR IS NOT AVAILABLE FOR GOOGLE TV - the Android TV channel can only append text"}
@@ -157,6 +189,14 @@ async def text_key(body: TextKeyRequest, request: Request):
     row, device = device_or_404(request, body.device_id)
     _check_target(row, body.expected_ip)
     t0 = time.monotonic()
+    if device.provider == ANDROID_TV and _adb_typing(row):
+        try:
+            await asyncio.to_thread(google_adb.press_keys, dict(row), google_adb.KEY_DEL, body.count)
+            return {"ok": True, "code": "OK", "message": "DELETED", "sent": True, "via": "adb", "target": _target(row, device),
+                    "duration_ms": int((time.monotonic() - t0) * 1000)}
+        except google_adb.AdbError as exc:
+            return {"ok": False, "code": "ADB", "message": f"DELETE FAILED - {exc}", "sent": False, "target": _target(row, device),
+                    "duration_ms": int((time.monotonic() - t0) * 1000)}
     res = await manager.command(device, "text_backspace", {"count": body.count})
     apply_results(db, [res])
     return {"ok": res.ok, "code": res.code, "message": "DELETED" if res.ok else res.message, "sent": res.ok,
@@ -189,6 +229,11 @@ async def text_status(device_id: int, request: Request, probe: bool = True):
     else:
         if row.get("companion_paired") is False:
             blocker, reason = "PAIRING", "Pair this device to use the keyboard"
+    adb = droid and _adb_typing(row)
+    if adb:
+        out["via"] = "adb"                           # 0.27.10: typed over the screen-view ADB link, not the TV's remote keyboard
+        if blocker == "IME_NOT_NEGOTIATED":
+            blocker = reason = None
     if blocker is None and (row.get("status") or "").lower() == "offline":
         blocker, reason = "OFFLINE", "The device is offline"
     focus = "UNKNOWN"
@@ -198,6 +243,8 @@ async def text_status(device_id: int, request: Request, probe: bool = True):
         out["connection"] = "CONNECTED" if ime.get("remote_connected") else "DISCONNECTED"
         out["ime_ready"], out["ime_ready_reason"] = ime.get("ime_ready"), ime.get("ime_ready_reason")
         out["text_state"] = "TEXT FIELD READY" if ime.get("ime_ready") else "WAITING FOR TEXT FIELD"
+    if adb:
+        out["ime_ready"], out["text_state"] = True, "TYPING OVER ADB"
     if blocker is None and not droid and probe:
         r = await manager.command(device, "text_get")
         if r.ok:

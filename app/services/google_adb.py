@@ -153,6 +153,10 @@ def adb_env() -> Dict[str, str]:
 
 def stop_server() -> None:
     """Stop our adb server (app closing): nothing keeps adb.exe locked for the next update."""
+    try:
+        stop_typers()
+    except Exception:  # noqa: BLE001
+        pass
     adb = find_adb()
     if not adb or not _server_started:
         return
@@ -1188,3 +1192,110 @@ def live_test(device: Dict[str, Any]) -> Dict[str, Any]:
         why = next((t.get("note") or t.get("error") for t in d["timings"] if t.get("note") or t.get("error")), "")
         out["result"] = f"WORKS ({ok['method']}, first picture in {ok['first_picture_s']} s). Delay not measured: {why}"
     return out
+
+
+# ------------------------------------------------------------------------- typing over ADB (0.27.10) --------
+# The Remote v2 keyboard only works while the TV offers its text field to the remote; on the Streamer it stopped
+# delivering anything (every method, Google's own included). A Google TV set up for screen view already has an ADB
+# link, and Android's own `input` command types into whatever field has focus, like a USB keyboard - it does not
+# depend on the TV's remote-keyboard link at all. One shell is kept open per TV, so a batch of letters arrives
+# without starting a new command each time. Android's `input text` takes plain ASCII only: anything else falls
+# back to the Remote v2 keyboard. Text is never logged - only its length.
+KEY_DEL, KEY_ENTER, KEY_CTRL_LEFT, KEY_A = 67, 66, 113, 29
+_typers: Dict[str, "AdbTyper"] = {}
+_typers_lock = threading.Lock()
+
+
+def adb_typeable(text: str) -> bool:
+    """Android's `input text` handles printable ASCII (plus the space)."""
+    return bool(text) and all(32 <= ord(c) < 127 for c in text)
+
+
+def input_text_arg(text: str) -> str:
+    """One shell-safe argument for `input text`: spaces become %s (Android's `input text` turns %s into a space and
+    leaves any other % as it is), and the whole thing is single-quoted so the shell leaves every other character
+    alone."""
+    t = text.replace(" ", "%s")
+    return "'" + t.replace("'", "'\\''") + "'"
+
+
+class AdbTyper:
+    """A long-lived `adb shell` for one TV; commands are written to it, one per line."""
+
+    def __init__(self, serial: str) -> None:
+        self.serial = serial
+        self.proc: Optional[subprocess.Popen] = None
+        self.lock = threading.Lock()
+
+    def _ensure(self) -> subprocess.Popen:
+        if self.proc is None or self.proc.poll() is not None:
+            adb = find_adb()
+            if not adb:
+                raise AdbError("ADB IS NOT INSTALLED ON THIS COMPUTER")
+            self.proc = subprocess.Popen([adb, "-s", self.serial, "shell"], stdin=subprocess.PIPE,
+                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                         env=adb_env(), **NO_WINDOW)
+        return self.proc
+
+    def send(self, line: str) -> None:
+        with self.lock:
+            for attempt in (1, 2):
+                p = self._ensure()
+                try:
+                    p.stdin.write((line + "\n").encode("ascii"))
+                    p.stdin.flush()
+                    return
+                except (OSError, ValueError):
+                    self.close()
+                    if attempt == 2:
+                        raise AdbError("THE TV CLOSED THE TYPING LINK (ADB) - CHECK IT IS STILL CONNECTED")
+
+    def close(self) -> None:
+        p, self.proc = self.proc, None
+        if p is not None:
+            try:
+                p.stdin.close()
+            except OSError:
+                pass
+            if p.poll() is None:
+                p.kill()
+
+
+def typer_for(device: Dict[str, Any]) -> AdbTyper:
+    serial = serial_for(device)
+    with _typers_lock:
+        t = _typers.get(serial)
+        if t is None:
+            t = _typers[serial] = AdbTyper(serial)
+        return t
+
+
+def type_text(device: Dict[str, Any], text: str) -> None:
+    if not adb_typeable(text):
+        raise AdbError("NOT PLAIN TEXT")
+    typer_for(device).send("input text " + input_text_arg(text))
+
+
+def press_keys(device: Dict[str, Any], keycode: int, count: int = 1) -> None:
+    count = max(1, min(int(count), 50))
+    typer_for(device).send("input keyevent " + " ".join([str(int(keycode))] * count))
+
+
+def clear_field(device: Dict[str, Any]) -> None:
+    """Select all (Ctrl+A) and delete - what a USB keyboard does."""
+    t = typer_for(device)
+    t.send(f"input keycombination {KEY_CTRL_LEFT} {KEY_A}")
+    t.send(f"input keyevent {KEY_DEL}")
+
+
+def can_type(device: Dict[str, Any]) -> bool:
+    """A Google TV whose screen view is set up (paired over ADB). Cheap: no network traffic."""
+    return (device.get("provider") == "ANDROID_TV" and bool(find_adb())
+            and bool((device_pairing(int(device["id"])) or {}).get("paired_at")))
+
+
+def stop_typers() -> None:
+    with _typers_lock:
+        for t in _typers.values():
+            t.close()
+        _typers.clear()

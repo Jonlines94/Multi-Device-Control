@@ -131,6 +131,7 @@ export function createTextPanel({ getTargets }) {
     }
     if (droid(t)) {
       if (!s) statusEl.append(dot('grey'), 'Checking…');
+      else if (s.via === 'adb') { statusEl.append(dot('green'), 'Typing over ADB'); noteEl.textContent = 'Types into whatever text box is open on the TV.'; }
       else if (s.ime_ready) { statusEl.append(dot('green'), 'Text field ready'); noteEl.textContent = ''; }
       else { statusEl.append(dot('amber'), 'Waiting for text field');
              noteEl.textContent = 'Open a text field on the TV. Typing starts as soon as it appears.'; }
@@ -141,7 +142,7 @@ export function createTextPanel({ getTargets }) {
       else statusEl.append(dot('grey'), 'Text field state unknown');
       noteEl.textContent = f === 'NOT ACTIVE' ? 'Open a text field on the Apple TV.' : '';
     }
-    clearBtn.classList.toggle('hidden', droid(t));
+    clearBtn.classList.toggle('hidden', droid(t) && !(s && s.via === 'adb'));
     if (pending && pending.id !== t.id) hideConfirm();           // the device changed: the waiting paste is dropped
   }
   const dot = (c) => h('span', { class: `dot ${c}` });

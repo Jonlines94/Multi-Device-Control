@@ -438,3 +438,64 @@ def test_delay_is_found_by_matching_a_still_from_the_tv(tmp_path):
     assert note is None and delay == pytest.approx(1.4, abs=0.01)
     still = [(t_cap + i * 0.1, jpgs[0]) for i in range(10)]                    # nothing moving: cannot be timed
     assert ga.match_delay(ff, t_cap, still, png)[1].startswith("THE SCREEN IS TOO STILL")
+
+
+# ----------------------------------------------------------------- 0.27.10: typing over the ADB link -----
+
+def _lines(adb, n, timeout=5.0):
+    import time as _t
+    end = _t.monotonic() + timeout
+    while _t.monotonic() < end:
+        got = adb.get().get("shell_lines", [])
+        if len(got) >= n:
+            return got
+        threading.Event().wait(0.05)
+    return adb.get().get("shell_lines", [])
+
+
+def _paired_tv(env, adb):
+    from test_android import add_tv
+    d = add_tv(env, ip=ETH)
+    r = env.client.post(f"/api/google-adb/{d['id']}/pair", json={"pair_port": 37001, "code": "123456", "wifi_ip": WIFI})
+    assert r.status_code == 200, r.text
+    return d
+
+
+def test_google_tv_with_screen_view_types_over_adb(env, adb):
+    """0.27.9 report: the Streamer took no text by any Remote v2 method. A Google TV set up for screen view types
+    with Android's own `input text` over its ADB link instead."""
+    d = _paired_tv(env, adb)
+    body = {"device_id": d["id"], "expected_ip": d["ip"], "source": "typed"}
+    r = env.client.post("/api/text/send", json={**body, "text": "hello world"}).json()
+    assert r["ok"] and r["via"] == "adb", r
+    r = env.client.post("/api/text/send", json={**body, "text": "it's 100%"}).json()
+    assert r["ok"]
+    assert _lines(adb, 2)[:2] == ["input text 'hello%sworld'", "input text 'it'\\''s%s100%'"]
+    st = env.client.get(f"/api/text/{d['id']}/status?probe=false").json()
+    assert st["via"] == "adb" and st["ime_ready"] is True and st["readiness"] == "READY"
+
+
+def test_google_tv_backspace_and_clear_over_adb(env, adb):
+    d = _paired_tv(env, adb)
+    ids = {"device_id": d["id"], "expected_ip": d["ip"]}
+    assert env.client.post("/api/text/key", json={**ids, "key": "backspace", "count": 3}).json()["via"] == "adb"
+    assert env.client.post("/api/text/clear", json=ids).json()["ok"]
+    assert _lines(adb, 3)[:3] == ["input keyevent 67 67 67", "input keycombination 113 29", "input keyevent 67"]
+
+
+def test_text_adb_cannot_type_goes_the_old_way_and_unpaired_tvs_are_unchanged(env, adb):
+    from test_android import add_tv
+    d = _paired_tv(env, adb)
+    r = env.client.post("/api/text/send", json={"device_id": d["id"], "expected_ip": d["ip"], "text": "café", "source": "typed"}).json()
+    assert r.get("via") != "adb"                         # `input text` is ASCII only: the Remote v2 keyboard is used
+    other = add_tv(env, ip="10.20.0.99", mac="AA:BB:CC:00:00:99")
+    r = env.client.post("/api/text/send", json={"device_id": other["id"], "expected_ip": other["ip"], "text": "hi", "source": "typed"}).json()
+    assert r.get("via") != "adb"
+    assert not any("café" in x for x in adb.get().get("shell_lines", []))
+
+
+def test_typed_text_never_reaches_the_log(env, adb, caplog):
+    d = _paired_tv(env, adb)
+    with caplog.at_level("DEBUG"):
+        env.client.post("/api/text/send", json={"device_id": d["id"], "expected_ip": d["ip"], "text": "SECRETWORD", "source": "typed"})
+    assert "SECRETWORD" not in caplog.text

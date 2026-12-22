@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.27.10 - Google TV keyboard types over ADB
+* **Google TVs set up for screen view now type through their ADB link** - Android's own `input text`, like a USB
+  keyboard plugged into the TV. Typing, paste, Backspace and the new **Clear TV field** work in any app's text box.
+  This does not depend on the TV's remote-keyboard link (Remote v2), which delivered no text on the Google TV
+  Streamer by any method, Google's own included. It also works in **apps-only mode** (no Google search, Assistant
+  or Google account needed). The keyboard panel says "Typing over ADB".
+* One shell stays open per TV, so letters arrive without starting a new command each time. Characters
+  `input text` cannot type (letters with accents, emoji) still go over Remote v2. Typed text is never logged -
+  only its length.
+* Google TVs not set up for screen view are unchanged.
+
 ## 0.27.9 - The Screen Wall fills the window
 * **A smaller wall now makes bigger tiles.** The wall's shape is chosen for the space it has: the number of
   columns that gives the biggest tiles in this window (10 screens on a 1920 screen: 4 x 3 at full size; 3 screens:

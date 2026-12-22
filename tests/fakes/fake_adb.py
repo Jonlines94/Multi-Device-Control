@@ -62,6 +62,14 @@ elif cmd == "forward":
         print("")
     else:
         st.setdefault("forwards", {})[a[2].split("scrcpy_")[-1]] = int(a[1].split(":")[1])
+elif cmd == "shell" and len(a) == 1:
+    # a long-lived shell (the typing link): every command line it is given is recorded
+    save()
+    for line in sys.stdin:
+        cur = json.load(open(S))
+        cur.setdefault("shell_lines", []).append(line.rstrip("\n"))
+        json.dump(cur, open(S, "w"))
+    sys.exit(0)
 elif cmd == "logcat":
     print("12-21 15:20:01.000  4660  4660 F DEBUG   : pid: 4660, name: main  >>> app_process <<<")
     print("12-21 15:20:01.000  4660  4660 F DEBUG   : signal 6 (SIGABRT), code -1 (SI_QUEUE)")
