@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.30.0 - New look
+
+- **Night-bridge look:** deep navy surfaces instead of flat grey, so live screens and status colours stand out like lit instruments.
+- **Manrope typeface**, shipped inside the app (works offline): crisper text and even-width numbers for readouts.
+- The Lines Dev cyan-to-magenta gradient now marks the main action on each page, the selected menu item and progress bars - used sparingly.
+- Panels, the Overview counters, dialogs and the setup guide sit on raised surfaces with softer corners; tables and fields are tidier.
+- Menu and section labels are in normal case instead of capitals (the Screen Wall keeps its monitor-style labels).
+- Screen Wall tiles look like monitors on a dark rack; empty screens are dashed and light up when you point at them.
+- Keyboard focus is clearly outlined; animations are turned off when the computer asks for reduced motion.
+
 ## 0.29.3 - Pop-ups close when you change page
 
 - A pop-up window (for example choosing a TV for a wall screen) now closes when you move to another page, instead of staying on top of the new page.
