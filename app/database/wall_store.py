@@ -25,9 +25,12 @@ from app.database.fleet_store import StoreError
 COLUMNS, ROWS = 5, 5
 SLOTS = COLUMNS * ROWS          # the most screens a wall can show
 MIN_SIZE = 1
+AUTO = -1                       # 0.27.12: "Automatic" - the wall shows its devices plus one empty space, growing as devices are added
 
 
 def check_size(size: Any) -> int:
+    if isinstance(size, str) and size.strip().lower() == "auto":
+        return AUTO
     try:
         n = int(size)
     except (TypeError, ValueError):
@@ -95,11 +98,30 @@ class WallStore:
 
     # ------------------------------ reading ------------------------------ #
     @staticmethod
-    def _wall(r: sqlite3.Row, assigned: int = 0, hidden: int = 0, group: Optional[sqlite3.Row] = None) -> Dict[str, Any]:
-        size = r["size"] if "size" in r.keys() and r["size"] else SLOTS
+    def _eff(c: sqlite3.Connection, w: sqlite3.Row) -> int:
+        """Screens the wall shows now. Automatic: up to the last screen with a device, plus one empty space to add
+        the next (a new wall shows one screen)."""
+        size = w["size"] if "size" in w.keys() and w["size"] else SLOTS
+        if size != AUTO:
+            return size
+        last = c.execute("SELECT MAX(position) FROM screen_wall_slots WHERE wall_id=? AND (device_id IS NOT NULL "
+                         "OR (removed_name IS NOT NULL AND removed_name != ''))", (w["id"],)).fetchone()[0]
+        return max(MIN_SIZE, min(SLOTS, (last or 0) + 1))
+
+    @staticmethod
+    def _limit(w: sqlite3.Row) -> int:
+        """The highest position that can hold a device: every one for an automatic wall (it grows to it)."""
+        size = w["size"] or SLOTS
+        return SLOTS if size == AUTO else size
+
+    @staticmethod
+    def _wall(r: sqlite3.Row, assigned: int = 0, hidden: int = 0, group: Optional[sqlite3.Row] = None,
+              eff: Optional[int] = None) -> Dict[str, Any]:
+        stored = r["size"] if "size" in r.keys() and r["size"] else SLOTS
+        size = eff if eff is not None else (SLOTS if stored == AUTO else stored)
         cols, rows = layout(size)
         return {"id": r["id"], "name": r["name"], "is_default": bool(r["is_default"]), "slots": size,
-                "size": size, "max_size": SLOTS, "columns": cols, "rows": rows, "assigned": assigned,
+                "size": size, "auto": stored == AUTO, "max_size": SLOTS, "columns": cols, "rows": rows, "assigned": assigned,
                 "hidden_assigned": hidden,
                 "group_id": group["id"] if group is not None else None,
                 "group_name": group["name"] if group is not None else None,
@@ -133,11 +155,11 @@ class WallStore:
         with self.db._conn() as c:
             out = []
             for r in c.execute("SELECT * FROM screen_walls ORDER BY is_default DESC, id").fetchall():
-                size = r["size"] or SLOTS
+                size = self._eff(c, r)
                 n_vis, n_all = c.execute(
                     "SELECT SUM(CASE WHEN position<=? THEN 1 ELSE 0 END), COUNT(*) FROM screen_wall_slots "
                     "WHERE wall_id=? AND device_id IS NOT NULL", (size, r["id"])).fetchone()
-                out.append(self._wall(r, n_vis or 0, (n_all or 0) - (n_vis or 0), self._group(c, r["group_id"])))
+                out.append(self._wall(r, n_vis or 0, (n_all or 0) - (n_vis or 0), self._group(c, r["group_id"]), size))
             return out
 
     def _require(self, c: sqlite3.Connection, wall_id: int) -> sqlite3.Row:
@@ -151,7 +173,7 @@ class WallStore:
         On a group wall each slot says whether its device is in the group (`in_group`)."""
         with self.db._conn() as c:
             w = self._require(c, wall_id)
-            size = w["size"] or SLOTS
+            size = self._eff(c, w)
             every = [self._slot(r) for r in c.execute(
                 "SELECT * FROM screen_wall_slots WHERE wall_id=? ORDER BY position", (wall_id,))]
             group = self._group(c, w["group_id"])
@@ -160,7 +182,7 @@ class WallStore:
         for s in slots:
             s["in_group"] = True if members is None or s["device_id"] is None else s["device_id"] in members
         hidden = sum(1 for s in every if s["position"] > size and s["device_id"] is not None)
-        out = self._wall(w, sum(1 for s in slots if s["device_id"] is not None), hidden, group)
+        out = self._wall(w, sum(1 for s in slots if s["device_id"] is not None), hidden, group, size)
         if group:
             shown = {s["device_id"] for s in slots if s["device_id"] is not None}
             out["group_missing"] = [i for i in group["device_ids"] if i not in shown]
@@ -204,10 +226,10 @@ class WallStore:
         if c.execute("SELECT 1 FROM screen_walls WHERE name = ? COLLATE NOCASE", (name,)).fetchone():
             raise StoreError("DUPLICATE", "A WALL WITH THIS NAME ALREADY EXISTS", 409)
 
-    def create_wall(self, name: str, size: Any = None, group_id: Optional[int] = None,
+    def create_wall(self, name: str, size: Any = AUTO, group_id: Optional[int] = None,
                     fill: bool = False) -> Dict[str, Any]:
         n = _name(name)
-        sz = check_size(size) if size is not None else SLOTS
+        sz = AUTO if size is None or size == AUTO else check_size(size)   # 0.27.12: a new wall starts with one screen and grows
         with self.db._conn() as c:
             self._unique_name(c, n)
             if group_id is not None:
@@ -245,7 +267,7 @@ class WallStore:
             group = self._group(c, w["group_id"])
             if group is None:
                 raise StoreError("BAD_REQUEST", "THIS WALL HAS NO GROUP - CHOOSE ONE IN WALL SETTINGS", 422)
-            size, when = w["size"] or SLOTS, now_iso()
+            size, when = self._limit(w), now_iso()           # an automatic wall takes every group device
             if replace:
                 c.execute("UPDATE screen_wall_slots SET device_id=NULL, removed_name=NULL, display_options='{}', updated_at=? "
                           "WHERE wall_id=? AND position<=?", (when, wall_id, size))
@@ -404,7 +426,7 @@ class WallStore:
 
     @staticmethod
     def _visible(w: sqlite3.Row, pos: int) -> None:
-        size = w["size"] or SLOTS
+        size = WallStore._limit(w)
         if pos > size:
             raise StoreError("BAD_POSITION", f"THIS WALL SHOWS {size} SCREENS - SLOT {pos} IS HIDDEN", 422)
 

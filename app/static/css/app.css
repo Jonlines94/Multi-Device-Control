@@ -1649,3 +1649,10 @@ body.wall-mode .wtile.empty { border-color: #14171b; }
 .lab-pill.ok { color: var(--green, #3fb950); } .lab-pill.warn { color: var(--amber, #d29922); } .lab-pill.bad { color: var(--red, #f85149); }
 
 .wnp-setup { margin-top: 6px; font-size: 11px; color: var(--accent); text-decoration: underline; pointer-events: auto; }
+
+/* 0.27.12: walls as tabs */
+.wall-tabs { max-width: min(60vw, 720px); overflow-x: auto; scrollbar-width: thin; }
+.wall-tabs .seg-btn { height: 30px; padding: 0 14px; font-size: 13px; white-space: nowrap; flex: none; }
+.wall-tabs .wall-tab-add { font-size: 16px; padding: 0 12px; }
+.wset-mode { margin-bottom: 8px; }
+.wset-mode .seg-btn { height: 30px; padding: 0 14px; font-size: 13px; }

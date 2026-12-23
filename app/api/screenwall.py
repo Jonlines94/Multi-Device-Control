@@ -7,7 +7,7 @@ same data hydrated on the server for API users and tests.
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Union
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
@@ -34,7 +34,7 @@ class WallName(BaseModel):
 
 class WallCreate(BaseModel):
     name: str
-    size: Optional[int] = None            # 0.21.0: how many screens (1-25), default 25
+    size: Optional[Union[int, str]] = None   # 0.21.0: how many screens (1-25); 0.27.12: "auto" (default) grows with its devices
     group_id: Optional[int] = None        # 0.21.0: a wall for one group
     fill: bool = False                    # put the group's devices on it straight away
 
@@ -42,7 +42,7 @@ class WallCreate(BaseModel):
 class WallUpdate(BaseModel):
     """Every field is optional: send only what changes. group_id null = no group (send `clear_group`)."""
     name: Optional[str] = None
-    size: Optional[int] = None
+    size: Optional[Union[int, str]] = None
     group_id: Optional[int] = None
     clear_group: bool = False
 

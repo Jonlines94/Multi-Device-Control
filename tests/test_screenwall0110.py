@@ -173,7 +173,7 @@ def test_create_rename_duplicate_delete_and_default_protection(env):
     d = mk(env, 1)
     env.client.put(f"{W}/{main}/slots/4", json={"device_id": d["id"]})
     w2 = env.client.post(W, json={"name": " Bridge   Wall "}).json()["wall"]
-    assert w2["name"] == "Bridge Wall" and len(w2["slot_list"]) == 25 and w2["assigned"] == 0 and not w2["is_default"]
+    assert w2["name"] == "Bridge Wall" and len(w2["slot_list"]) == 1 and w2["auto"] and w2["assigned"] == 0 and not w2["is_default"]      # 0.27.12: a new wall starts with one screen and grows
     assert env.client.post(W, json={"name": "bridge wall"}).status_code == 409
     assert env.client.post(W, json={"name": "  "}).status_code == 422
     assert env.client.post(W, json={"name": "x" * 41}).status_code == 422

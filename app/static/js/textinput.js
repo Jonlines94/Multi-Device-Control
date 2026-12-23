@@ -221,7 +221,8 @@ export function createTextPanel({ getTargets }) {
   }
 
   async function clearField() {
-    const t = target(); if (!t || droid(t)) return;
+    const t = target(); if (!t) return;
+    if (droid(t) && !(st && sameTarget(t) && st.via === 'adb')) return;   // Google TV: only when it types over ADB (0.27.12 - the guard blocked it)
     try {
       await api.post('/text/clear', { device_id: t.id, expected_ip: t.ip });
       show('ok', 'TV FIELD CLEARED', t.name);

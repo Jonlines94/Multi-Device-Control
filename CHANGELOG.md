@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.27.12 - Quote marks and Clear on Google TV; walls grow by themselves and are tabs
+**Google TV keyboard (typing over ADB)**
+* **Apostrophes and double quotes now type.** Android's `input text` types nothing at all when one character is
+  missing from the TV's key map, and on the Streamer these two are - so "it's" vanished whole. They are now sent
+  as real key presses (the apostrophe key; Shift + apostrophe), the rest of the text as before.
+* **Clear TV field works.** The button showed for Google TVs in 0.27.10 but an old guard on the page stopped it
+  sending anything.
+
+**Screen Wall**
+* **Automatic size** (the default for new walls): the wall starts with one screen and adds a space each time a
+  device is put on it. Or choose **Fixed number** in Screens and group for an exact count and a clean finish.
+* **Walls are tabs** across the top (Crew ATV, Guest ATV, Owner ATV...) instead of a drop-down; + makes a new wall.
+
 ## 0.27.11 - Google TV Clear TV field works
 * **Clear TV field** on a Google TV (typing over ADB) now jumps to the end of the text and deletes back to empty.
   0.27.10 used Ctrl+A, which many TV text boxes (the Streamer's included) do not support.

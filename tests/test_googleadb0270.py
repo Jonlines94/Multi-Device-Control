@@ -470,7 +470,7 @@ def test_google_tv_with_screen_view_types_over_adb(env, adb):
     assert r["ok"] and r["via"] == "adb", r
     r = env.client.post("/api/text/send", json={**body, "text": "it's 100%"}).json()
     assert r["ok"]
-    assert _lines(adb, 2)[:2] == ["input text 'hello%sworld'", "input text 'it'\\''s%s100%'"]
+    assert _lines(adb, 4)[:4] == ["input text 'hello%sworld'", "input text 'it'", "input keyevent 75", "input text 's%s100%'"]
     st = env.client.get(f"/api/text/{d['id']}/status?probe=false").json()
     assert st["via"] == "adb" and st["ime_ready"] is True and st["readiness"] == "READY"
 
@@ -501,3 +501,18 @@ def test_typed_text_never_reaches_the_log(env, adb, caplog):
     with caplog.at_level("DEBUG"):
         env.client.post("/api/text/send", json={"device_id": d["id"], "expected_ip": d["ip"], "text": "SECRETWORD", "source": "typed"})
     assert "SECRETWORD" not in caplog.text
+
+
+def test_quote_marks_are_typed_as_key_presses():
+    """0.27.11 report: on the Streamer "it's" never appeared (input text types nothing when one character is missing
+    from the TV's key map - the apostrophe and the double quote were)."""
+    assert ga.typing_commands("it's \"ok\"") == ["input text 'it'", "input keyevent 75", "input text 's%s'",
+                                                  "input keycombination 59 75", "input text 'ok'", "input keycombination 59 75"]
+    assert ga.typing_commands("plain") == ["input text 'plain'"]
+
+
+def test_clear_button_is_not_blocked_for_google_tv_typing_over_adb():
+    from pathlib import Path
+    js = (Path(__file__).resolve().parent.parent / "app/static/js/textinput.js").read_text(encoding="utf-8")
+    body = js.split("async function clearField() {")[1].split("\n  }\n")[0]
+    assert "if (!t || droid(t)) return;" not in body and "st.via === 'adb'" in body

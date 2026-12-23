@@ -111,8 +111,14 @@ function meta() {
     w.hidden_assigned ? `${w.hidden_assigned} HIDDEN` : null].filter(Boolean).join('  ·  ');
 }
 function actions() {
-  const sel = h('select', { class: 'wall-select', 'aria-label': 'Wall', onchange: (e) => loadWall(Number(e.target.value)) },
-    ...W.walls.map((w) => h('option', { value: String(w.id), text: w.name + (w.is_default ? '  (default)' : ''), selected: W.wall && w.id === W.wall.id })));
+  // 0.27.12: walls are tabs (Crew ATV, Guest ATV, Owner ATV...) instead of a drop-down; + makes a new one
+  const sel = h('div', { class: 'seg wall-tabs', role: 'tablist', 'aria-label': 'Walls' },
+    ...W.walls.map((w) => {
+      const on = !!(W.wall && w.id === W.wall.id);
+      return h('button', { type: 'button', role: 'tab', class: 'seg-btn' + (on ? ' on' : ''), 'aria-selected': String(on), 'data-wall': String(w.id),
+        title: w.group_name ? `${w.name} - group ${w.group_name}` : w.name, text: w.name, onclick: () => { if (!on) loadWall(w.id); } });
+    }),
+    h('button', { type: 'button', class: 'seg-btn wall-tab-add', title: 'New wall', 'aria-label': 'New wall', text: '+', onclick: () => wallSettings(null) }));
   const menu = h('button', { class: 'btn icon', type: 'button', 'aria-label': 'Wall options', title: 'Wall options', onclick: (e) => wallMenu(e.currentTarget) }, icon('more', 15));
   const missing = missingFromWall();
   return [sel, menu,
@@ -241,7 +247,15 @@ function layoutOf(n) {
 function wallSettings(w) {
   const creating = !w;
   const name = h('input', { type: 'text', maxLength: 40, value: w ? w.name : '', 'aria-label': 'Wall name', autocomplete: 'off', spellcheck: false });
-  const size = h('input', { type: 'range', min: 1, max: 25, step: 1, value: String(w ? (w.size || 25) : 25), 'aria-label': 'Number of screens', id: 'wall-size' });
+  // 0.27.12: Automatic (default for a new wall) shows its devices plus one empty space and grows as devices are added;
+  // Fixed shows exactly the number chosen, for a clean finish
+  const autoOn = creating || !!(w && w.auto);
+  const mode = h('div', { class: 'seg wset-mode', role: 'radiogroup', 'aria-label': 'Wall size' });
+  const modeBtn = (val, text) => h('button', { type: 'button', role: 'radio', 'data-mode': val, text, class: 'seg-btn' });
+  const autoBtn = modeBtn('auto', 'Automatic'), fixedBtn = modeBtn('fixed', 'Fixed number');
+  mode.append(autoBtn, fixedBtn);
+  let sizeMode = autoOn ? 'auto' : 'fixed';
+  const size = h('input', { type: 'range', min: 1, max: 25, step: 1, value: String(w && !w.auto ? (w.size || 25) : (w ? Math.max(1, w.size) : 4)), 'aria-label': 'Number of screens', id: 'wall-size' });
   const num = h('input', { type: 'number', min: 1, max: 25, value: size.value, 'aria-label': 'Number of screens (type)', class: 'wset-num' });
   const shape = h('div', { class: 'wset-shape', 'aria-hidden': 'true' });
   const shapeText = h('div', { class: 'faint wset-shape-text' });
@@ -253,25 +267,33 @@ function wallSettings(w) {
   const replaceRow = h('label', { class: 'wset-check' }, replace, h('span', { text: 'Start from an empty wall (take everything else off)' }));
   const err = h('div', { class: 'wall-err' });
   const note = h('div', { class: 'faint wset-note' });
+  const sizeRow = h('div', { class: 'wset-size' }, size, num);
   const paint = () => {
-    const n = Math.max(1, Math.min(25, Number(size.value) || 25));
+    autoBtn.setAttribute('aria-checked', String(sizeMode === 'auto')); fixedBtn.setAttribute('aria-checked', String(sizeMode === 'fixed'));
+    autoBtn.classList.toggle('on', sizeMode === 'auto'); fixedBtn.classList.toggle('on', sizeMode === 'fixed');
+    sizeRow.hidden = sizeMode === 'auto';
+    const n = sizeMode === 'auto' ? Math.max(1, (w ? w.assigned : 0) + 1) : Math.max(1, Math.min(25, Number(size.value) || 25));
     const { cols, rows } = layoutOf(n);
     clear(shape); shape.style.gridTemplateColumns = `repeat(${cols}, 1fr)`;
     for (let i = 0; i < cols * rows; i += 1) shape.append(h('span', { class: i < n ? 'on' : '' }));
-    shapeText.textContent = `${n} screen${n === 1 ? '' : 's'}  ·  ${cols} across × ${rows} down`;
+    shapeText.textContent = sizeMode === 'auto'
+      ? `Starts with one screen and adds a space each time you put a device on it (now ${n})`
+      : `${n} screen${n === 1 ? '' : 's'}  ·  ${cols} across × ${rows} down`;
     const g = state.groups.find((x) => String(x.id) === group.value);
     fillRow.hidden = !g; replaceRow.hidden = !g || !fill.checked || creating;
     const shownNow = w ? w.assigned + (w.hidden_assigned || 0) : 0;
-    note.textContent = w && n < (w.size || 25) && shownNow ? 'Devices past the new number are kept, hidden. Make the wall bigger again to bring them back.'
+    note.textContent = sizeMode === 'fixed' && w && n < (w.size || 25) && shownNow ? 'Devices past the new number are kept, hidden. Make the wall bigger again to bring them back.'
       : g ? `Only ${g.name} devices can go on this wall, and only they are shown and controlled.` : '';
   };
+  autoBtn.addEventListener('click', () => { sizeMode = 'auto'; paint(); });
+  fixedBtn.addEventListener('click', () => { sizeMode = 'fixed'; paint(); });
   size.addEventListener('input', () => { num.value = size.value; paint(); });
   num.addEventListener('input', () => { const v = Math.max(1, Math.min(25, Number(num.value) || 1)); size.value = String(v); paint(); });
   group.addEventListener('change', () => { if (!creating) fill.checked = !!group.value && group.value !== String(w.group_id || ''); paint(); });
   fill.addEventListener('change', paint);
   const go = async () => {
     err.textContent = '';
-    const n = Math.max(1, Math.min(25, Number(size.value) || 25));
+    const n = sizeMode === 'auto' ? 'auto' : Math.max(1, Math.min(25, Number(size.value) || 25));
     const gid = group.value ? Number(group.value) : null;
     try {
       let wall;
@@ -292,7 +314,7 @@ function wallSettings(w) {
   };
   const m = openModal({ title: creating ? 'New wall' : 'Screens and group', body: [
     h('div', { class: 'field' }, h('label', { text: 'Wall name' }), name),
-    h('div', { class: 'field' }, h('label', { for: 'wall-size', text: 'Number of screens' }), h('div', { class: 'wset-size' }, size, num)),
+    h('div', { class: 'field' }, h('label', { text: 'Number of screens' }), mode, sizeRow),
     h('div', { class: 'wset-preview' }, shape, shapeText),
     h('div', { class: 'field' }, h('label', { for: 'wall-group', text: 'Group' }), group,
       h('div', { class: 'faint wset-help' }, 'Groups are yours to name (for example Crew ATV, Guest ATV, Owner ATV). Make and fill them under ', h('a', { href: '#/groups', text: 'Groups', onclick: () => m.close() }), '.')),

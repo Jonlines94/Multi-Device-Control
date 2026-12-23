@@ -1202,6 +1202,7 @@ def live_test(device: Dict[str, Any]) -> Dict[str, Any]:
 # without starting a new command each time. Android's `input text` takes plain ASCII only: anything else falls
 # back to the Remote v2 keyboard. Text is never logged - only its length.
 KEY_DEL, KEY_ENTER, KEY_CTRL_LEFT, KEY_A, KEY_MOVE_END, KEY_FORWARD_DEL = 67, 66, 113, 29, 123, 112
+KEY_APOSTROPHE, KEY_SHIFT_LEFT = 75, 59
 CLEAR_PRESSES = 120
 _typers: Dict[str, "AdbTyper"] = {}
 _typers_lock = threading.Lock()
@@ -1271,10 +1272,32 @@ def typer_for(device: Dict[str, Any]) -> AdbTyper:
         return t
 
 
+def typing_commands(text: str) -> List[str]:
+    """Shell lines that type `text`. Android's `input text` finds each character in the TV's virtual keyboard map and
+    types NOTHING when one is missing - on the Streamer the apostrophe and double quote are missing, so "it's"
+    vanished whole (0.27.11). Those two are sent as real key presses instead (apostrophe key; Shift + apostrophe),
+    the rest as `input text` in between."""
+    out: List[str] = []
+    run = ""
+    for ch in text:
+        if ch in "'\"":
+            if run:
+                out.append("input text " + input_text_arg(run))
+                run = ""
+            out.append(f"input keyevent {KEY_APOSTROPHE}" if ch == "'" else f"input keycombination {KEY_SHIFT_LEFT} {KEY_APOSTROPHE}")
+        else:
+            run += ch
+    if run:
+        out.append("input text " + input_text_arg(run))
+    return out
+
+
 def type_text(device: Dict[str, Any], text: str) -> None:
     if not adb_typeable(text):
         raise AdbError("NOT PLAIN TEXT")
-    typer_for(device).send("input text " + input_text_arg(text))
+    t = typer_for(device)
+    for line in typing_commands(text):
+        t.send(line)
 
 
 def press_keys(device: Dict[str, Any], keycode: int, count: int = 1) -> None:

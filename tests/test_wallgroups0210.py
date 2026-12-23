@@ -198,3 +198,26 @@ def test_wall_shape_fills_the_window_0279():
     js = (Path(__file__).resolve().parent.parent / "app/static/js/screenwall.js").read_text(encoding="utf-8")
     assert "function bestShape(" in js and "new ResizeObserver(() => fitGrid())" in js
     assert "fitGrid();" in js.split("function draw() {")[1].split("function deviceFor")[0]
+
+
+def test_automatic_wall_starts_with_one_screen_and_grows_0_27_12(env):
+    """0.27.11 report: 'it should start with 1 screen and just add another once I have put a device on it - or I
+    can set how many I want to give it a clean finish instead of just empty boxes'."""
+    w = env.client.post(W, json={"name": "Crew ATV"}).json()["wall"]
+    assert w["auto"] is True and w["size"] == 1 and len(w["slot_list"]) == 1
+    a, b = mk(env, 1), mk(env, 2)
+    w = env.client.put(f"{W}/{w['id']}/slots/1", json={"device_id": a["id"]}).json()["wall"]
+    assert w["size"] == 2 and w["slot_list"][1]["device_id"] is None          # one device + one space to add the next
+    w = env.client.put(f"{W}/{w['id']}/slots/2", json={"device_id": b["id"]}).json()["wall"]
+    assert w["size"] == 3 and (w["columns"], w["rows"]) in ((3, 1), (2, 2))
+    w = env.client.patch(f"{W}/{w['id']}", json={"size": 2}).json()["wall"]     # fixed: exactly two, no empty space
+    assert w["auto"] is False and w["size"] == 2 and all(s["device_id"] for s in w["slot_list"])
+    w = env.client.patch(f"{W}/{w['id']}", json={"size": "auto"}).json()["wall"]
+    assert w["auto"] is True and w["size"] == 3
+    listed = next(x for x in env.client.get(W).json()["walls"] if x["id"] == w["id"])
+    assert listed["auto"] and listed["size"] == 3 and listed["assigned"] == 2
+
+
+def test_walls_are_tabs_not_a_drop_down_0_27_12():
+    js = (JS / "screenwall.js").read_text(encoding="utf-8")
+    assert "class: 'seg wall-tabs', role: 'tablist'" in js and "class: 'wall-select'" not in js
