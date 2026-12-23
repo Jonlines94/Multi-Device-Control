@@ -74,6 +74,7 @@ DEFAULT_SETTINGS: Dict[str, str] = {
     "refresh_interval": "30",  # seconds; 0 = off
     "signin_schedule": "{}",   # 0.28.0: the automatic daily sign-in check (JSON)
     "setup_guide_hidden": "false",   # 0.29.0: the Overview's setup guide card was closed
+    "last_seen_version": "",   # 0.29.2: What's new is shown once after an update
     # --- installation branding (never hard-coded in the product) ---
     "site_name": "",
     "system_name": "",

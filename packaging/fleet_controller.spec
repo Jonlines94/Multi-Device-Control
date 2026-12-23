@@ -21,6 +21,7 @@ datas = [
     (str(ROOT / "app" / "static"), "app/static"),
     (str(ROOT / "app" / "templates"), "app/templates"),
     (str(ROOT / "requirements.txt"), "."),          # pyatv pin shown on the status bar
+    (str(ROOT / "CHANGELOG.md"), "."),              # 0.29.2: What's new after an update
 ]
 binaries = []
 hiddenimports = collect_submodules("app")         # every API/service module, incl. ones imported lazily

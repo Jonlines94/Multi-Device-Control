@@ -20,6 +20,7 @@ import { activityPage } from './activity.js';
 import { screenWallPage } from './screenwall.js';
 import { screenLabPage } from './screenlab.js';
 import { signinPage } from './signin.js';
+import { maybeShowWhatsNew } from './whatsnew.js';
 import { dbAttentionScreen } from './recovery.js';
 import { mountNotifications } from './notifications.js';
 import { mountUpdates } from './updates.js';
@@ -127,6 +128,7 @@ window.addEventListener('hashchange', route);
   renderNav(); renderSysbar(); mountNotifications(); mountUpdates();
   await Promise.allSettled([loadStatus(), loadDevices(), loadFavourites(), loadSettings(), loadBranding()]);
   await route();
+  if (!state.dbAttention) setTimeout(maybeShowWhatsNew, 800);     // 0.29.2: once after an update
   // Keep the sidebar and tables fresh. The server does the actual network scans on its own
   // schedule (Settings -> refresh interval); this only reads its database.
   setInterval(refresh, 6000);

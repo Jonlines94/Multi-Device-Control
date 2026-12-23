@@ -1732,3 +1732,10 @@ body.wall-mode .wtile.empty { border-color: #14171b; }
 .lab-intro-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin: 6px 0 8px; }
 .lab-intro-cols p { margin: 4px 0 0; opacity: .85; }
 @media (max-width: 800px) { .lab-intro-cols { grid-template-columns: 1fr; } }
+/* what's new (0.29.2) */
+.wn { max-height: 60vh; overflow: auto; }
+.wn-sec + .wn-sec { margin-top: 14px; padding-top: 14px; border-top: 1px solid rgba(127,127,127,.18); }
+.wn-sec h4 { margin: 0 0 6px; font-size: 15px; }
+.wn-ver { display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: rgba(59,130,246,.18); color: var(--accent, #3b82f6); margin-right: 4px; vertical-align: 2px; }
+.wn-sec ul { margin: 0; padding-left: 18px; display: grid; gap: 5px; }
+.wn-sec li { line-height: 1.45; }

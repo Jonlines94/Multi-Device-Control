@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.29.2 - What's new
+
+- After an update, a short **What's new** window lists what changed since the version you last used. It shows once; **Got it** closes it. A brand-new install does not show it.
+
 ## 0.29.1 - Getting started guide
 
 - **Getting started guide** (docs/GETTING-STARTED.md, linked at the top of the README): download, install on Windows and Mac (including the first-open security prompts), find and pair TVs, screen view for Apple TV and Google TV, Screen Wall, apps, sign-in status, and a short "if something does not work" table. Easy to send to a new user.
