@@ -151,7 +151,7 @@ export const diagnosticsPage = {
   renderBody() {
     clear(this.body);
     const d = deviceById(this.deviceId);
-    if (!d) { this.body.append(h('div', { class: 'empty' }, h('h3', { text: 'No device selected' }), h('p', { text: 'Use Find devices on the Discovery page to add one.' }))); return; }
+    if (!d) { this.body.append(h('div', { class: 'empty' }, h('h3', { text: 'No device selected' }), h('p', { text: 'Add TVs with Find TVs in the menu.' }))); return; }
     const snap = this.snapshot;
     const dev = snap ? snap.device : null;
     const droid = d.provider === 'ANDROID_TV';

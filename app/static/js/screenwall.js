@@ -370,6 +370,14 @@ function draw() {
   clear(W.grid);
   W.tiles = [];
   if (!W.wall) return;
+  if (!state.devices.length && !W.wall.assigned) {     // 0.29.0: nothing to show yet - say what to do instead of empty boxes
+    W.grid.style.gridTemplateColumns = '1fr'; W.grid.style.gridTemplateRows = 'auto'; W.grid.style.gridAutoRows = 'auto';
+    W.grid.append(h('div', { class: 'wall-empty' }, h('h3', { text: 'Your Screen Wall fills with your TVs' }),
+      h('p', { text: 'Add your TVs first. Then click a screen here to put a TV on it; the wall grows as you add them.' }),
+      h('a', { class: 'btn primary', href: '#/setup', text: 'Find TVs' })));
+    return;
+  }
+  W.grid.style.gridTemplateColumns = ''; W.grid.style.gridTemplateRows = ''; W.grid.style.gridAutoRows = '';
   fitGrid();
   W.wall.slot_list.forEach((s) => { const t = buildTile(s); W.tiles.push(t); W.grid.append(t); });
   drawPanel();

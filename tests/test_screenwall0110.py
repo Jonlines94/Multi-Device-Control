@@ -25,8 +25,13 @@ def mk(env, n, name=None, android=False):
     return env.client.post("/api/devices", json={"ip": ip, "room_name": name or f"Cabin {n}"}).json()["device"]
 
 
-def main_wall(env):
-    return env.client.get(W).json()["walls"][0]
+def main_wall(env, fixed=True):
+    """The Main Wall. A fresh install's wall is automatic since 0.29.0; these tests use the classic fixed 5 x 5."""
+    w = env.client.get(W).json()["walls"][0]
+    if fixed and w.get("auto"):
+        env.client.patch(f"{W}/{w['id']}", json={"size": 25})
+        w = env.client.get(W).json()["walls"][0]
+    return w
 
 
 def wall(env, wid):
@@ -41,7 +46,8 @@ def pos(w, p):
 def test_fresh_install_has_only_main_wall_with_25_empty_slots(env):
     walls = env.client.get(W).json()
     assert [w["name"] for w in walls["walls"]] == ["Main Wall"] and walls["walls"][0]["is_default"]
-    assert (walls["columns"], walls["rows"], walls["slots"]) == (5, 5, 25)
+    assert walls["walls"][0]["auto"]            # 0.29.0: starts with one screen and grows
+    main_wall(env)                                         # make it the classic 5 x 5 for the rest of this test
     w = wall(env, walls["walls"][0]["id"])
     assert [s["position"] for s in w["slot_list"]] == list(range(1, 26))
     assert all(s["device_id"] is None and s["display_options"] == {} for s in w["slot_list"]) and w["assigned"] == 0

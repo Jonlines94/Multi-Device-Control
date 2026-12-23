@@ -40,9 +40,9 @@ def test_every_size_fits_and_has_room():
 
 
 # ------------------------------------------------------------------------------- size --------- #
-def test_existing_walls_stay_at_25(env):
+def test_fresh_main_wall_is_automatic_0290(env):
     w = main(env)
-    assert w["size"] == 25 and w["columns"] == 5 and w["rows"] == 5 and w["group_id"] is None
+    assert w["auto"] and w["size"] == 1 and w["slots"] == 1 and w["group_id"] is None
 
 
 def test_set_size_changes_shown_slots_and_keeps_hidden_devices(env):

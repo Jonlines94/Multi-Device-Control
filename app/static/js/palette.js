@@ -4,8 +4,9 @@ import { openDrawer } from './drawer.js';
 
 // COMMAND PALETTE (CTRL+K): a finder for devices, locations, groups, applications, saved actions and pages.
 // It is not an assistant: it matches what you type against names the fleet already has, nothing more.
-const PAGES = [['Overview', 'dashboard'], ['Devices', 'fleet'], ['Locations', 'locations'], ['Commissioning', 'commissioning'], ['Discovery', 'discovery'],
-  ['Groups', 'groups'], ['Control', 'control'], ['Applications', 'applications'], ['Activity', 'activity'], ['Diagnostics', 'diagnostics'],
+const PAGES = [['Overview', 'dashboard'], ['Screen Wall', 'screenwall'], ['Control', 'control'], ['Sign-in status', 'signin'], ['Devices', 'fleet'],
+  ['Groups', 'groups'], ['Locations', 'locations'], ['Find TVs', 'discovery'], ['Discovery', 'discovery'], ['Setup wizard', 'setup'], ['Screen setup', 'screenlab'],
+  ['Commissioning', 'commissioning'], ['Applications', 'applications'], ['Accounts', 'accounts'], ['Activity', 'activity'], ['Diagnostics', 'diagnostics'],
   ['Settings', 'settings'], ['Backup and recovery', 'settings/backup'], ['Import and export', 'settings/data'], ['Support bundle', 'settings/support'], ['About', 'about']];
 const SECTION = { devices: 'Devices', locations: 'Locations', groups: 'Groups', applications: 'Applications', actions: 'Saved actions', pages: 'Pages' };
 

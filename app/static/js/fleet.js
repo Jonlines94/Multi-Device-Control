@@ -129,7 +129,7 @@ export const fleetPage = {
       this.drawFilters(); this.update();
     });
     shell.setPage({ title: 'Devices', search: { placeholder: 'Search devices…', onInput: () => this.afterFilter() },
-      actions: [cmdButton({ label: 'Find devices', icon: 'discovery', onclick: () => { location.hash = '#/discovery'; } }),
+      actions: [cmdButton({ label: 'Find TVs', icon: 'discovery', onclick: () => { location.hash = '#/setup'; } }),
         cmdButton({ label: 'Add device', icon: 'plus', primary: true, onclick: () => openAddDevice() })] });
     this.filters = h('div', { class: 'toolbar' });
     this.selbar = h('div');
@@ -284,8 +284,8 @@ export const fleetPage = {
     clear(this.empty);
     if (!shown.length) {
       this.empty.append(!total
-        ? h('div', { class: 'empty' }, h('h3', { text: 'No devices in the fleet yet' }), h('p', { text: 'Find the devices on your network and choose which ones belong in the fleet.' }),
-          h('a', { class: 'btn primary', href: '#/discovery', text: 'Find devices', style: { textDecoration: 'none' } }))
+        ? h('div', { class: 'empty' }, h('h3', { text: 'No TVs yet' }), h('p', { text: 'Find the Apple TVs and Google TVs on your network and choose which ones to manage.' }),
+          h('a', { class: 'btn primary', href: '#/setup', text: 'Find TVs', style: { textDecoration: 'none' } }))
         : h('div', { class: 'empty' }, h('h3', { text: 'No devices match' }), h('p', { text: 'Clear the search or the filters to see the rest of the fleet.' })));
     }
   },

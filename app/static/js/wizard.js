@@ -49,6 +49,7 @@ export const wizardPage = {
       h('ol', { class: 'wiz-list' },
         h('li', { text: 'Find your Apple TVs and Google / Android TVs on the network' }), h('li', { text: 'Choose which ones to manage' }),
         h('li', { text: 'Pair each one (a code appears on the TV)' }), h('li', { text: 'Name them by room, group and location' })),
+      h('p', { class: 'faint', style: { marginTop: '10px' }, text: 'After that, the Overview walks you through screen view, the Screen Wall and your apps.' }),
       h('div', { class: 'field', style: { maxWidth: '460px', marginTop: '22px' } }, h('label', { text: 'Property name (optional – shown at the top of every page)' }), site),
       this.nav(h('button', { class: 'btn quiet', type: 'button', text: 'Skip setup', onclick: () => this.finish(false) }),
         h('button', { class: 'btn primary big', type: 'button', text: 'Get started', onclick: (e) => busy(e.currentTarget, async () => {
@@ -171,14 +172,16 @@ export const wizardPage = {
     body.append(
       h('h2', { class: 'wiz-title', text: 'Ready' }),
       h('div', { class: 'wiz-done' }, h('div', { class: 'wiz-count', text: String(n) }),
-        h('div', { class: 'wiz-lead', text: `${n} device${n === 1 ? '' : 's'} configured.` })),
-      h('p', { class: 'faint', style: { textAlign: 'center' }, text: 'Add more at any time from the Discovery page.' }),
+        h('div', { class: 'wiz-lead', text: `${n} TV${n === 1 ? '' : 's'} added.` })),
+      h('p', { class: 'wiz-lead', style: { textAlign: 'center' }, text: 'Next: screen view, a Screen Wall and your apps. The Overview shows each step with a button - it ticks them off as you go.' }),
+      h('p', { class: 'faint', style: { textAlign: 'center' }, text: 'Add more TVs at any time with Find TVs in the menu.' }),
       h('div', { class: 'wiz-nav', style: { justifyContent: 'center' } },
-        h('button', { class: 'btn primary big', type: 'button', text: 'Open devices', onclick: (e) => busy(e.currentTarget, () => this.finish(true)) })));
+        h('button', { class: 'btn primary big', type: 'button', text: 'Continue setting up', onclick: (e) => busy(e.currentTarget, () => this.finish(true)) })));
   },
 
   async finish() {
     try { await api.post('/setup', { complete: true }); await loadStatus(); } catch (e) { toast(e.message, 'error'); return; }
+    try { await api.put('/setup-guide/hidden', { hidden: false }); } catch { /* the guide still shows by default */ }
     this.started = false; this.visited3 = false;
     if (this.finder) { this.finder.destroy(); this.finder = null; }
     location.hash = '#/dashboard';

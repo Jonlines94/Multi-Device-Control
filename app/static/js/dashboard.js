@@ -7,6 +7,7 @@ import { quickActionsSection } from './quickactions.js';
 import { fmtDate, stateWord, healthCell, simBadge } from './fm.js';
 import { openDeviceById } from './palette.js';
 import { toggleNotifications } from './notifications.js';
+import { setupGuide } from './setupguide.js';
 
 // OVERVIEW: an operational fleet-health screen. Counts, what needs attention, and recent changes.
 // No decorative graphs: every number is a count the operator can act on, and every row opens something.
@@ -20,11 +21,12 @@ export const dashboardPage = {
   id: 'dashboard', label: 'Overview',
   render(root) {
     shell.setPage({ title: 'Overview', actions: [
-      cmdButton({ label: 'Find devices', icon: 'discovery', onclick: () => { location.hash = '#/discovery'; } }),
-      cmdButton({ label: 'Add device', icon: 'plus', primary: true, onclick: () => openAddDevice() })] });
+      cmdButton({ label: 'Find TVs', icon: 'discovery', onclick: () => { location.hash = '#/setup'; } }),
+      cmdButton({ label: 'Add a TV by address', icon: 'plus', onclick: () => openAddDevice() })] });
     this.banner = h('div'); this.stats = h('div', { class: 'ov-stats' }); this.issues = h('div'); this.side = h('div'); this.recent = h('div');
     this.qa = quickActionsSection();
-    root.append(this.banner, this.stats,
+    this.guide = setupGuide();
+    root.append(this.banner, this.guide.el, this.stats,
       h('div', { class: 'ov-cols', style: { gridTemplateColumns: 'minmax(0, 1.5fr) minmax(0, 1fr)' } },
         h('div', null, h('h3', { class: 'section-title', text: 'Needs attention' }), this.issues),
         h('div', null, this.side)),
@@ -38,6 +40,7 @@ export const dashboardPage = {
     try { [o, audit] = await Promise.all([api.get('/overview'), api.get('/audit?limit=8').then((r) => r.entries).catch(() => [])]); } catch (e) { return; }
     if (!this.stats.isConnected) return;
     this.draw(o, audit);
+    this.guide.load();
   },
   draw(o, audit) {
     shell.setMeta(`${o.devices} device${o.devices === 1 ? '' : 's'}`);
@@ -49,7 +52,7 @@ export const dashboardPage = {
       stat('Commissioned', `${o.commissioned} / ${o.devices}`, '', '#/commissioning'));
     clear(this.issues);
     if (!o.devices) {
-      this.issues.append(h('div', { class: 'empty' }, h('h3', { text: 'No devices in the fleet yet' }), h('p', { text: 'Find the devices on your network and choose which ones belong in the fleet.' }), h('a', { class: 'btn primary', href: '#/discovery', text: 'Find devices', style: { textDecoration: 'none' } })));
+      this.issues.append(h('div', { class: 'faint', style: { padding: '8px 0' }, text: 'No TVs yet. Start with step 1 of Get set up above.' }));
     } else if (!o.recent_issues.length) {
       this.issues.append(h('div', { class: 'faint', style: { padding: '8px 0' }, text: 'Nothing needs attention. Every device is healthy, in maintenance, or not yet verified.' }));
     } else {
@@ -63,7 +66,7 @@ export const dashboardPage = {
       h('h3', { class: 'section-title', text: 'Provisioning', style: { marginTop: '18px' } }),
       (o.app_readiness && o.app_readiness.assigned) ? h('div', null, row('Verified', `${o.app_readiness.verified} / ${o.app_readiness.assigned}`, '#/applications/readiness'),
         row('Expected, not verified', o.app_readiness.expected, '#/applications/readiness'), row('Need attention', o.app_readiness.attention, '#/applications/readiness'))
-        : Object.keys(o.provisioning.counts).length ? h('div', null, Object.entries(o.provisioning.counts).map(([k, n]) => row(stateWord(k), n, '#/applications'))) : h('div', { class: 'faint', text: 'No streaming accounts assigned yet.' }),
+        : Object.keys(o.provisioning.counts).length ? h('div', null, Object.entries(o.provisioning.counts).map(([k, n]) => row(stateWord(k), n, '#/applications/overview'))) : h('div', { class: 'faint', text: 'No streaming accounts assigned yet.' }),
       h('h3', { class: 'section-title', text: 'Housekeeping', style: { marginTop: '18px' } }),
       row('Without a location', o.unassigned_location, '#/locations'), row('Not commissioned', o.not_commissioned, '#/commissioning'),
       h('div', { class: 'kvrow', style: { cursor: 'pointer' }, onclick: toggleNotifications }, h('span', { text: 'Unread notifications' }), h('b', { text: String(o.unread_notifications) })));

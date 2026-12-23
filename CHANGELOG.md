@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.29.0 - Easier to set up
+
+- **Get set up (Overview):** a step-by-step guide - add TVs, pair them, groups, screen view, a Screen Wall, apps, sign-in check. Each step says why it matters, has one button to do it, and ticks itself when it is done. Hide it when you are finished; Settings > Getting started brings it back.
+- **Tidier menu:** grouped into Watch & control, TVs, Set up and Apps. Discovery is now called **Find TVs**. Accounts lives inside Applications (one less menu item).
+- **First run:** the setup wizard now hands over to the guide ("Continue setting up") so screen view, the wall and apps are not missed.
+- **Screen Wall:** a new install's wall starts automatic (one screen, grows as you add TVs). With no TVs yet it says what to do instead of showing empty boxes. Existing walls are unchanged.
+- **Screen setup:** plain steps for Apple TV and Google TV at the top; the Google TV how-to opens by itself until one is set up; the advanced screen-source option moved to the bottom.
+- **Applications:** opens on the App library (tick your apps) instead of the provisioning summary.
+- **Sign-in status:** opens instantly, starts with the apps you chose in the App library, and says what to do when there are no TVs yet.
+- Search fields and time boxes match the rest of the app; the Ctrl+K search knows every page.
+
 ## 0.28.1 - Delete a screen wall
 
 - The selected wall tab now has a small **×** to delete it (not shown when it is the only wall).

@@ -27,13 +27,16 @@ import './palette.js';
 
 // Overview, Devices, Discovery, Groups, Control, Applications | Diagnostics, Settings.
 // (The Netflix test page is Apple TV specific; it stays reachable at #/netflix from Applications.)
-const NAV = [
-  [dashboardPage, 'Overview', 'overview'], [fleetPage, 'Devices', 'devices'], [locationsPage, 'Locations', 'locations'], [discoveryPage, 'Discovery', 'discovery'],
-  [commissioningPage, 'Commissioning', 'commissioning'], [groupsPage, 'Groups', 'groups'], [controlPage, 'Control', 'control'], [screenWallPage, 'Screen Wall', 'screenwall'], [screenLabPage, 'Screen setup', 'pair'], [appsPage, 'Applications', 'applications'], [signinPage, 'Sign-in status', 'check'], [accountsPage, 'Accounts', 'accounts'],
+const NAV = [   // 0.29.0: grouped by what people come to do
+  [dashboardPage, 'Overview', 'overview'],
+  { head: 'Watch & control' }, [screenWallPage, 'Screen Wall', 'screenwall'], [controlPage, 'Control', 'control'], [signinPage, 'Sign-in status', 'check'],
+  { head: 'TVs' }, [fleetPage, 'Devices', 'devices'], [groupsPage, 'Groups', 'groups'], [locationsPage, 'Locations', 'locations'],
+  { head: 'Set up' }, [discoveryPage, 'Find TVs', 'discovery'], [screenLabPage, 'Screen setup', 'pair'], [commissioningPage, 'Commissioning', 'commissioning'],
+  { head: 'Apps' }, [appsPage, 'Applications', 'applications'],
   'sep', [activityPage, 'Activity', 'activity'], [diagnosticsPage, 'Diagnostics', 'diagnostics'], [settingsPage, 'Settings', 'settings'],
 ];
-const pages = NAV.filter((n) => n !== 'sep').map((n) => n[0]);
-const byId = Object.fromEntries([...pages, wizardPage, netflixPage, aboutPage].map((p) => [p.id, p]));
+const pages = NAV.filter(Array.isArray).map((n) => n[0]);
+const byId = Object.fromEntries([...pages, accountsPage, wizardPage, netflixPage, aboutPage].map((p) => [p.id, p]));   // #/accounts still opens (Applications > Accounts)
 byId.devices = fleetPage;     // #/devices is what people type for the Devices page (its own id is 'fleet')
 let current = null;
 
@@ -44,6 +47,7 @@ function renderNav() {
   const activeId = current === netflixPage ? 'applications' : current && current.id;
   NAV.forEach((n) => {
     if (n === 'sep') { nav.append(h('div', { class: 'nav-sep' })); return; }
+    if (n.head) { nav.append(h('div', { class: 'nav-head', text: n.head })); return; }
     const [p, label, ic] = n;
     nav.append(h('a', { href: `#/${p.id}`, dataset: { page: p.id }, class: activeId === p.id ? 'active' : '', title: label, 'aria-current': activeId === p.id ? 'page' : false },
       icon(ic, 17), h('span', { text: label })));

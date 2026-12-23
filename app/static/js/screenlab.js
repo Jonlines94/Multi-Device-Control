@@ -284,11 +284,23 @@ function methodsTable() {
 function draw() {
   const root = L.root; if (!root) return;
   clear(root);
-  root.append(h('div', { class: 'lab-sec' }, h('h3', { text: 'Screen setup for one device' }),
-    h('div', { class: 'field' }, h('label', { text: 'Device' }), deviceSelect()),
+  const one = h('div', { class: 'lab-sec' }, h('h3', { text: L.id ? 'Screen setup for one TV' : 'Advanced: a different screen source for one TV' }),
+    h('div', { class: 'field' }, h('label', { text: 'TV' }), deviceSelect()),
     h('div', { class: 'hint faint', text: L.id ? 'A frame is PASS only when you confirm it matches what the physical device shows. Protected video may be black. That is expected.'
-      : 'Choose a device to set its screen source (for example an encoder stream for a Google TV) and test it. Apple TVs and Google TVs are paired for screen view in the lists below.' })));
-  if (!L.id) { if (L.fleet) root.append(fleetBox()); if (L.gfleet && L.gfleet.devices.length) root.append(googleBox()); return; }
+      : 'Only needed for special set-ups, such as a video encoder in front of a TV. Most TVs just need pairing in the lists above.' }));
+  if (!L.id) {
+    // 0.29.0: plain steps first, the everyday lists next, the advanced option last
+    root.append(h('div', { class: 'lab-sec lab-intro' }, h('h3', { text: 'See what every TV is showing' }),
+      h('div', { class: 'lab-intro-cols' },
+        h('div', {}, h('b', { text: 'Apple TV' }), h('p', { text: 'Press Pair next to the TV (or Pair all). A code appears on the TV; type it here. Once per TV.' })),
+        h('div', {}, h('b', { text: 'Google TV' }), h('p', { text: 'On the TV turn on Developer options, then USB debugging. Press Connect here and allow it on the TV. Once per TV.' }))),
+      h('p', { class: 'hint faint', text: 'Paired TVs show live on the Screen Wall by themselves. Netflix, Disney+ and other protected video shows black - that is expected.' })));
+    if (L.fleet) root.append(fleetBox());
+    if (L.gfleet && L.gfleet.devices.length) root.append(googleBox());
+    root.append(one);
+    return;
+  }
+  root.append(one);
   if (!L.data) return;
   root.append(h('div', { class: 'lab-grid' }, h('div', {}, sourceForm()), h('div', {}, frameBox())), methodsTable());
 }
@@ -389,7 +401,8 @@ const GSTATE = { READY: ['Ready', 'ok'], NOT_PAIRED: ['Not paired', 'warn'], NOT
 const G = { open: null, shot: {}, live: {} };
 function googleSteps() {
   const li = (t) => h('li', { text: t });
-  return h('details', { class: 'gadb-steps' }, h('summary', { text: 'How to set up a Google TV (once per TV)' }),
+  const none = !(L.gfleet && L.gfleet.counts && L.gfleet.counts.READY);      // open while nothing is set up yet
+  return h('details', { class: 'gadb-steps', open: none }, h('summary', { text: 'How to set up a Google TV (once per TV)' }),
     h('p', { text: 'First, on the TV: Settings > System > About. Highlight "Android TV OS build" and press OK 7 times until it says you are a developer.' }),
     h('p', { class: 'strong', text: 'A. USB debugging (try this first - the cable stays in)' }),
     h('ol', {},
@@ -490,7 +503,7 @@ export const screenLabPage = {
   async render(root) {
     L.root = h('div', { class: 'lab-page' });
     root.append(L.root);
-    shell.setPage({ title: 'Screen setup', meta: 'Screen Capture Lab', actions: [] });
+    shell.setPage({ title: 'Screen setup', meta: 'See what each TV is showing', actions: [] });
     L.id = hashId();
     await load();
   },

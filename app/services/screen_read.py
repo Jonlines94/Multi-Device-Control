@@ -48,16 +48,16 @@ def engine_name() -> str:
 
 
 def available() -> Tuple[bool, str]:
+    """Is a reader installed? Cheap: looks for the packages without loading them (loading takes seconds)."""
+    import importlib.util
+    need = ("Vision", "Foundation") if engine_name() == "vision" else ("rapidocr_onnxruntime", "cv2", "onnxruntime")
     try:
-        if engine_name() == "vision":
-            import Vision  # noqa: F401
-            import Foundation  # noqa: F401
-        else:
-            import rapidocr_onnxruntime  # noqa: F401
-            import cv2  # noqa: F401
-        return True, ""
+        missing = [m for m in need if importlib.util.find_spec(m) is None]
     except Exception as exc:  # noqa: BLE001
         return False, f"TEXT RECOGNITION IS NOT IN THIS INSTALL ({type(exc).__name__})"
+    if missing:
+        return False, f"TEXT RECOGNITION IS NOT IN THIS INSTALL (missing {', '.join(missing)})"
+    return True, ""
 
 
 def _vision_words(image: bytes) -> List[Word]:

@@ -4,6 +4,7 @@ import { createNetworksPanel } from './networks.js';
 import { loadSettings, loadBranding, loadStatus, loadDevices, state } from './state.js';
 import { settingsTabs, renderSettingsTab } from './recovery.js';
 import { openPalette } from './palette.js';
+import { showSetupGuide } from './setupguide.js';
 
 export const settingsPage = {
   id: 'settings', label: 'Settings',
@@ -40,11 +41,16 @@ export const settingsPage = {
     this.root.replaceChildren(
       h('div', { class: 'page-head' }, h('div', null, h('h2', { class: 'page-title', text: 'Settings' }))),
       settingsTabs('general'),
+      h('div', { class: 'panel' }, h('h3', { class: 'section-title', text: 'Getting started' }),
+        h('div', { class: 'opt' }, h('div', { class: 'opt-label' }, 'Setup guide', h('small', { text: 'The step-by-step list on the Overview: add TVs, pair, screen view, wall, apps, sign-in.' })),
+          h('button', { class: 'btn small', type: 'button', text: 'Show setup guide', onclick: () => showSetupGuide() })),
+        h('div', { class: 'opt' }, h('div', { class: 'opt-label' }, 'Setup wizard', h('small', { text: 'Find and pair TVs step by step, the same as on first start.' })),
+          h('a', { class: 'btn small', href: '#/setup', text: 'Run setup wizard' }))),
       this.brandingPanel(),
       h('div', { class: 'panel' }, h('h3', { class: 'section-title', text: 'Network scanning' }),
         h('div', { class: 'opt' }, h('div', { class: 'opt-label' }, 'Scan speed', h('small', { text: 'How many addresses are checked at the same time. Lower it on slow or busy networks.' })), conc),
         h('div', { class: 'opt' }, h('div', { class: 'opt-label' }, 'Per-address wait', h('small', { text: 'How long to wait for each address. Raise it for slow links between networks.' })), tmo),
-        h('div', { class: 'opt' }, h('div', { class: 'opt-label' }, 'Find devices', h('small', { text: 'Search, results and diagnostics are on the Discovery page.' })), h('a', { class: 'btn small', href: '#/discovery', text: 'Open discovery' }))),
+        h('div', { class: 'opt' }, h('div', { class: 'opt-label' }, 'Find TVs', h('small', { text: 'Search, results and diagnostics are on the Find TVs page.' })), h('a', { class: 'btn small', href: '#/discovery', text: 'Open Find TVs' }))),
       h('div', { class: 'panel' }, h('h3', { class: 'section-title', text: 'Discovery networks' }),
         h('p', { class: 'faint', style: { marginTop: 0 }, text: 'Find devices searches these networks for Apple TVs and Google TVs. Auto networks were detected on this computer; add the ranges where other devices live (CIDR, e.g. 10.20.30.0/24).' }),
         createNetworksPanel({ onScan: (n) => { state.pendingScan = n; location.hash = '#/discovery'; } }).el),

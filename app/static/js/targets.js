@@ -24,7 +24,7 @@ export function createTargets({ title = 'Devices' } = {}) {
     drawGroups();
     clear(list);
     if (!state.devices.length) {
-      list.append(h('div', { class: 'faint', style: { padding: '14px 4px' } }, 'No devices in the fleet yet. ', h('a', { href: '#/discovery', text: 'Find devices' })));
+      list.append(h('div', { class: 'faint', style: { padding: '14px 4px' } }, 'No TVs yet. ', h('a', { href: '#/setup', text: 'Find TVs' })));
       return;
     }
     state.devices.forEach((d) => {

@@ -11,8 +11,8 @@ import { STATE, glyph, legend, stateWord, startSignIn, openObserveDialog } from 
 // APPLICATIONS: what is installed, which account each device is expected to carry, and whether anyone has verified it.
 // Four views over the same data: Overview (one compact row per application), Readiness (the device x application matrix),
 // Accounts (named accounts, assignments, secure storage) and Launch (the earlier launch tools).
-const P = { tab: 'overview', ov: null, flt: { app: '', account: '', group: '', location: '', platform: '', state: '', attention: false }, root: null, body: null, timer: null };
-const TABS = [['overview', 'Overview'], ['library', 'App library'], ['readiness', 'Readiness'], ['accounts', 'Accounts'], ['launch', 'Launch']];
+const P = { tab: 'library', ov: null, flt: { app: '', account: '', group: '', location: '', platform: '', state: '', attention: false }, root: null, body: null, timer: null };
+const TABS = [['library', 'App library'], ['launch', 'Launch'], ['accounts', 'Accounts'], ['overview', 'Provisioning'], ['readiness', 'Readiness']];   // 0.29.0: everyday tabs first
 const AUTH = { TEXT_CREDENTIALS: 'Typed credentials', DEVICE_CODE: 'Device code', ACCOUNT_LINK: 'Account link', QR_ACTIVATION: 'QR activation', USER_ACTION_REQUIRED: 'Operator signs in', UNSUPPORTED: 'Not supported' };
 const CRED = { NONE: ['No credentials stored', 'grey'], OK: ['Stored securely', 'green'], UNREADABLE_HERE: ['Stored, cannot be read on this computer', 'amber'], VAULT_UNAVAILABLE: ['Secure storage unavailable', 'red'] };
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -21,7 +21,7 @@ function setTab(t) {
   if (P.tab === 'launch' && t !== 'launch') { try { appsPage.cleanup(); } catch (e) { /* not mounted */ } }
   if (P.lib) { P.lib.destroy(); P.lib = null; }
   P.tab = t;
-  history.replaceState(null, '', t === 'overview' ? '#/applications' : `#/applications/${t}`);
+  history.replaceState(null, '', t === 'library' ? '#/applications' : `#/applications/${t}`);
   drawTabs(); load();
 }
 function drawTabs() {
@@ -284,5 +284,5 @@ function makePage(id, label, defaultTab) {
     cleanup() { clearInterval(P.timer); if (P.lib) { P.lib.destroy(); P.lib = null; } P.root = null; P.body = null; if (appsPage.cleanup) { try { appsPage.cleanup(); } catch (e) { /* not mounted */ } } },
   };
 }
-export const applicationsPage = makePage('applications', 'Applications', 'overview');
+export const applicationsPage = makePage('applications', 'Applications', 'library');
 export const accountsPage = makePage('accounts', 'Accounts', 'accounts');

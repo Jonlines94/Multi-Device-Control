@@ -17,6 +17,10 @@ async function load() {
   const [a, st, sc] = await Promise.all([api.get('/signin/apps'), api.get('/signin/status'), api.get('/signin/schedule')]);
   S.apps = a.apps; S.reader = a.reader; S.results = st.results; S.sched = sc;
   if (!S.pickApp.size) [...new Set(S.results.map((r) => r.app_id))].forEach((x) => S.pickApp.add(x));
+  if (!S.pickApp.size) {            // 0.29.0: start with the apps chosen in the App library
+    const fav = state.favourites || [];
+    S.apps.filter((a) => fav.some((f) => (f.bundle_id && f.bundle_id === a.apple_id) || (f.android_id && f.android_id === a.android_id))).forEach((a) => S.pickApp.add(a.id));
+  }
   draw();
 }
 
@@ -32,7 +36,8 @@ function chooser() {
   const devBox = h('div', { class: 'si-pick' }, h('div', { class: 'si-pick-head' }, h('b', { text: 'TVs' }),
     h('button', { class: 'btn ghost sm', type: 'button', text: 'All', onclick: () => { tvs.forEach((d) => S.pickDev.add(d.id)); remember(); draw(); } }),
     h('button', { class: 'btn ghost sm', type: 'button', text: 'None', onclick: () => { S.pickDev.clear(); remember(); draw(); } })),
-  h('div', { class: 'si-list' }, ...tvs.map((d) => h('label', { class: 'si-item' },
+  h('div', { class: 'si-list' }, tvs.length ? null : h('p', { class: 'muted', style: 'padding:6px' }, 'No TVs yet. ', h('a', { href: '#/setup', text: 'Find TVs' })),
+    ...tvs.map((d) => h('label', { class: 'si-item' },
     h('input', { type: 'checkbox', checked: S.pickDev.has(d.id), onchange: (e) => { e.target.checked ? S.pickDev.add(d.id) : S.pickDev.delete(d.id); remember(); count(); } }),
     h('span', { text: d.room_name || d.name }), h('small', { text: d.provider === 'APPLE_TV' ? 'Apple TV' : 'Google TV' })))));
   const q = h('input', { type: 'search', placeholder: 'Find an app', value: S.filter, oninput: (e) => { S.filter = e.target.value.toLowerCase(); drawApps(); } });
@@ -150,6 +155,7 @@ export const signinPage = {
     root.append(S.root);
     shell.setPage({ title: 'Sign-in status', meta: 'Which apps are signed in on each TV', actions: [] });
     recall();
+    S.root.append(h('div', { class: 'muted', style: 'padding:24px 0', text: 'Loading…' }));
     await load();
     if (S.job) poll();                           // a check still running when the page was left
   },

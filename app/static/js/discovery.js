@@ -17,9 +17,9 @@ const ipKey = (ip) => ip.split('.').map((p) => p.padStart(3, '0')).join('.');
 // Results arrive live in the table below the scan panel. The default list shows only NEW devices;
 // devices already in the managed fleet are counted and can be revealed.
 export const discoveryPage = {
-  id: 'discovery', label: 'Discovery',
+  id: 'discovery', label: 'Find TVs',
   render(root) {
-    shell.setPage({ title: 'Discovery', actions: [h('a', { class: 'btn quiet', href: '#/setup', text: 'Setup wizard' })] });
+    shell.setPage({ title: 'Find TVs', actions: [h('a', { class: 'btn quiet', href: '#/setup', text: 'Setup wizard' })] });
     this.picked = new Set();
     this.rows = new Map();
     this.seenKeys = null;

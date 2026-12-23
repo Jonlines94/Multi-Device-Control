@@ -73,6 +73,7 @@ DEFAULT_SETTINGS: Dict[str, str] = {
     "auto_open_browser": "true",
     "refresh_interval": "30",  # seconds; 0 = off
     "signin_schedule": "{}",   # 0.28.0: the automatic daily sign-in check (JSON)
+    "setup_guide_hidden": "false",   # 0.29.0: the Overview's setup guide card was closed
     # --- installation branding (never hard-coded in the product) ---
     "site_name": "",
     "system_name": "",
@@ -857,12 +858,15 @@ class Database:
     @staticmethod
     def _ensure_default_wall(c: sqlite3.Connection) -> None:
         """A database without any wall (fresh install, or just upgraded from <= v7) gets exactly one:
-        "Main Wall", the default, with positions 1-25 all empty. Existing walls are never touched."""
+        "Main Wall", the default, automatic size (positions 1-25 kept as slots). Existing walls are never touched."""
         if c.execute("SELECT 1 FROM screen_walls LIMIT 1").fetchone():
             return
         when = now_iso()
         cur = c.execute("INSERT INTO screen_walls(name, is_default, created_at, updated_at) VALUES (?,?,?,?)",
                         ("Main Wall", 1, when, when))
+        cols = {r[1] for r in c.execute("PRAGMA table_info(screen_walls)")}
+        if "size" in cols:        # 0.29.0: a fresh install's wall is automatic (one screen, grows) - no wall of empty boxes
+            c.execute("UPDATE screen_walls SET size=-1 WHERE id=?", (cur.lastrowid,))
         for pos in range(1, 26):
             c.execute("INSERT INTO screen_wall_slots(wall_id, position, created_at, updated_at) VALUES (?,?,?,?)",
                       (cur.lastrowid, pos, when, when))
