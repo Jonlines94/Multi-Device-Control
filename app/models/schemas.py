@@ -136,6 +136,7 @@ class SettingsRequest(BaseModel):
     connection_idle_seconds: Optional[int] = Field(default=None, ge=30, le=3600)
     background_discovery: Optional[bool] = None
     google_live_status: Optional[bool] = None
+    theme: Optional[Literal["system", "dark", "light"]] = None   # 0.30.1
 
 
 class DeviceIdsRequest(BaseModel):

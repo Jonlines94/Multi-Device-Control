@@ -1,3 +1,4 @@
+import { applyTheme } from './theme.js';
 import { h, clear, tc, closeAllModals } from './ui.js';
 import { icon } from './icons.js';
 import { shell } from './shell.js';
@@ -128,6 +129,7 @@ window.addEventListener('hashchange', route);
 (async function boot() {
   renderNav(); renderSysbar(); mountNotifications(); mountUpdates();
   await Promise.allSettled([loadStatus(), loadDevices(), loadFavourites(), loadSettings(), loadBranding()]);
+  if (state.settings && state.settings.theme) applyTheme(state.settings.theme);   // 0.30.1
   await route();
   if (!state.dbAttention) setTimeout(maybeShowWhatsNew, 800);     // 0.29.2: once after an update
   // Keep the sidebar and tables fresh. The server does the actual network scans on its own

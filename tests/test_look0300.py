@@ -17,3 +17,18 @@ def test_refresh_block_is_local_only():
     assert 'url("/static/fonts/manrope-latin-wght-normal.woff2")' in block
     assert "http://" not in block and "https://" not in block      # nothing fetched from the internet
     assert "prefers-reduced-motion" in block and "focus-visible" in block
+
+
+def test_theme_setting_0301(env):
+    c = env.client
+    assert c.get("/api/settings").json()["theme"] == "system"
+    assert c.put("/api/settings", json={"theme": "light"}).status_code == 200
+    assert c.get("/api/settings").json()["theme"] == "light"
+    assert c.put("/api/settings", json={"theme": "purple"}).status_code == 422
+    js = (STATIC / "js" / "theme.js").read_text(encoding="utf-8")
+    assert "prefers-color-scheme: light" in js and "addEventListener" in js      # follows the computer, live
+    main = (STATIC / "js" / "main.js").read_text(encoding="utf-8")
+    assert main.startswith("import { applyTheme } from './theme.js';")          # colours set before drawing
+    css = (STATIC / "css" / "app.css").read_text(encoding="utf-8")
+    assert ":root.light {" in css and ":root.light .rail {" in css and ":root.light body.wall-mode" in css
+    assert "Match system" in (STATIC / "js" / "settings.js").read_text(encoding="utf-8")

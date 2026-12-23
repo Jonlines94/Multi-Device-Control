@@ -1869,3 +1869,54 @@ b, strong, h1, h2, h3, h4 { font-weight: 700; }
 .btn.small.primary:hover:not(:disabled), .grid .btn.primary:hover:not(:disabled) { background: #4486f3; filter: none; }
 .lab-sec h3 { font-size: 15px; font-weight: 700; margin: 0 0 6px; letter-spacing: -.005em; }
 .lab-sec { padding: 16px 18px; box-shadow: var(--lift); }
+
+/* ============================== LIGHT THEME 0.30.1 ==============================
+   "Day deck": cool white workspace, navy text. The rail stays night navy (the white Lines Dev wordmark lives there),
+   and Wall mode stays dark like a monitor wall. Applied by html.light (Settings > Theme: system / dark / light). */
+:root.light {
+  --bg: #f2f5f9; --surface: #ffffff; --surface-2: #edf2f8; --field: #ffffff;
+  --line: #dbe3ee; --line-2: #c6d2e1;
+  --text: #0f1b2d; --dim: #475870; --faint: #77879c;
+  --accent: #1f78d1; --accent-fill: #2a6ce0; --accent-soft: rgba(42, 108, 224, .08); --accent-line: rgba(42, 108, 224, .42);
+  --green: #12935f; --amber: #b0740c; --red: #d2434f;
+  --green-soft: rgba(18, 147, 95, .10); --amber-soft: rgba(176, 116, 12, .10); --red-soft: rgba(210, 67, 79, .10);
+  --lift: 0 1px 2px rgba(16, 28, 48, .05), 0 10px 26px -18px rgba(16, 28, 48, .28);
+  color-scheme: light;
+}
+:root:not(.light) { color-scheme: dark; }
+:root.light body { background: radial-gradient(1200px 600px at 70% -200px, rgba(52, 120, 240, .06), transparent 70%), var(--bg); }
+:root.light html, :root.light { background: var(--bg); }
+/* the rail keeps the night palette */
+:root.light .rail { --text: #e9eef5; --dim: #97a6ba; --faint: #66768c; --line: #1b2738; --line-2: #283850; --surface: #0f1825; --surface-2: #15202f; --field: #08101a; --accent: #5cc4f0; color: var(--text); }
+:root.light .cmdbar { background: rgba(242, 245, 249, .82); }
+:root.light ::selection { background: rgba(42, 108, 224, .18); }
+:root.light ::-webkit-scrollbar-thumb { background: #c3cedb; background-clip: padding-box; border: 2px solid transparent; }
+:root.light .btn { background: var(--surface); }
+:root.light .btn:hover:not(:disabled) { background: #e9eff7; border-color: #b4c3d6; }
+:root.light .btn.quiet { background: transparent; }
+:root.light .btn.quiet:hover:not(:disabled) { background: rgba(15, 40, 80, .05); }
+:root.light .btn.small.primary, :root.light .grid .btn.primary { background: var(--accent-fill); color: #fff; }
+:root.light .grid tbody tr:hover { background: rgba(15, 40, 80, .035); }
+:root.light .seg { background: #e8eef6; }
+:root.light .seg-btn.on { background: #fff; box-shadow: 0 1px 2px rgba(16, 28, 48, .12), inset 0 0 0 1px rgba(42, 108, 224, .22); }
+:root.light .modal-back, :root.light .palette-back { background: rgba(18, 30, 48, .32); }
+:root.light .modal { box-shadow: 0 30px 70px -24px rgba(16, 28, 48, .45); }
+:root.light .meter, :root.light .scan-bar, :root.light .bar { background: #dfe6ef; }
+:root.light .rkey { background: #f3f6fa; } :root.light .rkey:hover { background: #e7edf5; border-color: #b4c3d6; }
+:root.light .empty, :root.light .wall-empty { background: rgba(255, 255, 255, .7); }
+:root.light .wtile { background: #e6ecf4; border-color: #c9d4e2; }
+:root.light .wtile.empty { background: rgba(255, 255, 255, .6); border-color: #c2cedd; }
+:root.light .wedit { background: #eef3f9; }
+:root.light .banner { background: #fff; }
+:root.light .sg-ring span { background: var(--surface); }
+:root.light .sg-step.done .sg-n { color: #fff; }
+:root.light .nav-sep { background: var(--line); }
+/* Wall mode is a monitor wall: always dark */
+:root.light body.wall-mode { --bg: #0a111b; --surface: #0f1825; --line: #1b2738; --line-2: #283850; --text: #e9eef5; --dim: #97a6ba; --faint: #66768c; background: #050607; color: var(--text); }
+:root.light body.wall-mode .wtile { background: #0c1420; border-color: #283850; }
+:root.light .btn.primary { background: var(--sig-action); color: #fff; border-color: transparent; box-shadow: 0 6px 16px -8px rgba(42, 108, 224, .6), inset 0 1px 0 rgba(255,255,255,.2); }
+:root.light .btn.primary:hover:not(:disabled) { background: var(--sig-action); filter: brightness(1.06); }
+:root.light .btn.small.primary, :root.light .grid .btn.primary, :root.light .lab-sec .btn.small.primary { background: var(--accent-fill); box-shadow: none; }
+:root.light .seg-btn.on { color: var(--text); }
+:root.light .nav a.active { color: #fff; }
+:root.light .si-matrix thead th { background: var(--surface); }

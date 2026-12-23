@@ -87,6 +87,7 @@ def _settings_payload(request: Request) -> dict:
         "google_live_status": s.get("google_live_status", "true") == "true",
         "scan_timeout_ms": int(s["scan_timeout_ms"]),
         "background_discovery": s["background_discovery"] == "true",
+        "theme": s.get("theme") or "system",
     }
 
 
@@ -132,6 +133,8 @@ async def put_settings(body: SettingsRequest, request: Request):
         db.set_setting("scan_concurrency", str(body.scan_concurrency))
     if body.scan_timeout_ms is not None:
         db.set_setting("scan_timeout_ms", str(body.scan_timeout_ms))
+    if body.theme is not None:
+        db.set_setting("theme", body.theme)
     if body.background_discovery is not None:
         db.set_setting("background_discovery", "true" if body.background_discovery else "false")
     if body.connection_idle_seconds is not None:

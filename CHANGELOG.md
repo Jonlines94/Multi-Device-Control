@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.30.1 - Light mode
+
+- **Settings > Appearance > Theme:** **Match system** (the default - follows your computer's light or dark mode and changes with it), **Dark** or **Light**.
+- The light look keeps the navy menu down the side (where the Lines Dev logo sits); Wall mode stays dark in both, like a real monitor wall.
+
 ## 0.30.0 - New look
 
 - **Night-bridge look:** deep navy surfaces instead of flat grey, so live screens and status colours stand out like lit instruments.

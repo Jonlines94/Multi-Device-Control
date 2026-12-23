@@ -5,6 +5,7 @@ import { loadSettings, loadBranding, loadStatus, loadDevices, state } from './st
 import { settingsTabs, renderSettingsTab } from './recovery.js';
 import { openPalette } from './palette.js';
 import { showSetupGuide } from './setupguide.js';
+import { applyTheme, themeMode } from './theme.js';
 
 export const settingsPage = {
   id: 'settings', label: 'Settings',
@@ -47,6 +48,16 @@ export const settingsPage = {
           h('button', { class: 'btn small', type: 'button', text: 'Show setup guide', onclick: () => showSetupGuide() })),
         h('div', { class: 'opt' }, h('div', { class: 'opt-label' }, 'Setup wizard', h('small', { text: 'Find and pair TVs step by step, the same as on first start.' })),
           h('a', { class: 'btn small', href: '#/setup', text: 'Run setup wizard' }))),
+      (() => {     // 0.30.1: Appearance - match the computer, or always dark / light
+        const cur = s.theme || themeMode();
+        const seg = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'Theme' });
+        const opts = [['system', 'Match system'], ['dark', 'Dark'], ['light', 'Light']];
+        const draw = (v) => { seg.replaceChildren(...opts.map(([k, t]) => h('button', { class: 'seg-btn' + (v === k ? ' on' : ''), type: 'button', role: 'radio', 'aria-checked': String(v === k), text: t,
+          onclick: async () => { applyTheme(k); draw(k); try { await api.put('/settings', { theme: k }); s.theme = k; } catch (err) { toast(err.message, 'error'); } } }))); };
+        draw(cur);
+        return h('div', { class: 'panel' }, h('h3', { class: 'section-title', text: 'Appearance' }),
+          h('div', { class: 'opt' }, h('div', { class: 'opt-label' }, 'Theme', h('small', { text: 'Match system follows your computer\u2019s light or dark mode and changes with it.' })), seg));
+      })(),
       this.brandingPanel(),
       h('div', { class: 'panel' }, h('h3', { class: 'section-title', text: 'Network scanning' }),
         h('div', { class: 'opt' }, h('div', { class: 'opt-label' }, 'Scan speed', h('small', { text: 'How many addresses are checked at the same time. Lower it on slow or busy networks.' })), conc),
