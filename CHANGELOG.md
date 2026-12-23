@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.28.0 - Sign-in status
+
+- **New page: Sign-in status.** Tick the TVs and apps to check and press **Check now**. Each TV opens each app, the controller reads the screen and decides: *Signed in*, *Signed out*, *Needs code* (with the code and the web address), *Not sure*, *Not installed?*, *Off*, *In use* or *Can't read screen*, then the TV goes back to Home. Several TVs are checked at the same time (1-8 at once, 4 by default); TVs someone is using are skipped unless you untick that.
+- **Codes waiting:** every code a TV is showing, with **Copy code** and **Open page** (opens that service's activation page in your browser). Codes expire after a few minutes - check again for a fresh one.
+- **Results grid:** TVs down the side, apps across the top, with totals.
+- **Automatic daily check:** tick, pick a time, Save. It checks the TVs and apps ticked on the page once a day while the controller is open.
+- Screens are read on the computer, offline: Apple's own text recognition on a Mac (Intel and Apple silicon), RapidOCR on Windows. What a screen says is never logged or saved - only the decision, the code and the address.
+- Google TVs are read over the ADB link (USB debugging, as for screen view). Apple TVs need to be paired for screen view (Screen setup).
+- Works in Google TV *apps only* mode: each app is opened and read on its own; nothing relies on Google sign-in or Search.
+- Any app in the app library can be checked; Netflix, Disney+, Prime Video, YouTube, Max, Paramount+, Peacock, Plex, Spotify, Twitch, BBC iPlayer and ITVX have their own screen rules for surer answers.
+
 ## 0.27.12 - Quote marks and Clear on Google TV; walls grow by themselves and are tabs
 **Google TV keyboard (typing over ADB)**
 * **Apostrophes and double quotes now type.** Android's `input text` types nothing at all when one character is

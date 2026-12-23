@@ -72,6 +72,7 @@ class GroupError(ValueError):
 DEFAULT_SETTINGS: Dict[str, str] = {
     "auto_open_browser": "true",
     "refresh_interval": "30",  # seconds; 0 = off
+    "signin_schedule": "{}",   # 0.28.0: the automatic daily sign-in check (JSON)
     # --- installation branding (never hard-coded in the product) ---
     "site_name": "",
     "system_name": "",

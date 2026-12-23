@@ -71,6 +71,8 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt -c requirements-lock.txt
           pip install "pyinstaller>=6.10"
+      - name: Screen reader works on Windows (sign-in check)
+        run: python packaging/check_screen_read.py
       - name: Build EXE
         run: pyinstaller --noconfirm --clean packaging/fleet_controller.spec
       - name: Bundle Google's adb (Android SDK Platform-Tools) for Google TV screen view
@@ -175,6 +177,8 @@ jobs:
           python -c "import platform; print('building on', platform.machine())"
       - name: Keychain vault round trip on a real Mac
         run: python -m pytest -q tests/test_mac0160.py
+      - name: Screen reader works on this Mac (Apple Vision, sign-in check)
+        run: python packaging/check_screen_read.py
       - name: Build the native capture helper (the QuickTime method)
         run: |
           mkdir -p packaging/mac/build

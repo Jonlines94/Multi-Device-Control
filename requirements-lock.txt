@@ -16,6 +16,7 @@ click==8.5.0
 clr_loader==0.3.1 ; sys_platform == "win32"
 cryptography==50.0.2
 fastapi==0.142.2
+flatbuffers==26.12.11 ; sys_platform != "darwin"
 frozenlist==1.8.0
 h11==0.16.0
 httpcore==1.0.9
@@ -24,25 +25,36 @@ idna==3.20
 ifaddr==0.2.0
 miniaudio==1.71
 multidict==6.9.1
+numpy==2.5.5 ; sys_platform != "darwin"
+onnxruntime==1.32.0 ; sys_platform != "darwin"
+opencv-python==5.1.0.95 ; sys_platform != "darwin"
 opentelemetry-api==1.45.0
+packaging==26.4 ; sys_platform != "darwin"
+pillow==13.0.0 ; sys_platform != "darwin"
 propcache==0.5.4
 protobuf==7.36.2
 proxy_tools==0.1.0
 psutil==7.2.2
 pyatv==0.18.0
+pyclipper==1.4.0 ; sys_platform != "darwin"
 pycparser==3.0
 pydantic==2.13.5
 pydantic_core==2.46.5
 pyflakes==4.0.1
 pyobjc-core==13.1 ; sys_platform == "darwin"
 pyobjc-framework-Cocoa==13.1 ; sys_platform == "darwin"
+pyobjc-framework-CoreML==13.1 ; sys_platform == "darwin"
 pyobjc-framework-Quartz==13.1 ; sys_platform == "darwin"
 pyobjc-framework-Security==13.1 ; sys_platform == "darwin"
 pyobjc-framework-UniformTypeIdentifiers==13.1 ; sys_platform == "darwin"
+pyobjc-framework-Vision==13.1 ; sys_platform == "darwin"
 pyobjc-framework-WebKit==13.1 ; sys_platform == "darwin"
 pythonnet==3.2.1 ; sys_platform == "win32"
 pywebview==6.2.1
+PyYAML==6.0.5 ; sys_platform != "darwin"
+rapidocr_onnxruntime==1.2.3 ; sys_platform != "darwin"
 requests==2.34.2
+shapely==2.2.0 ; sys_platform != "darwin"
 six==1.17.0
 srptools==1.0.1
 starlette==1.7.0

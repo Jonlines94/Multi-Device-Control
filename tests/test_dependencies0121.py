@@ -15,6 +15,8 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 OPTIONAL = {"pymobiledevice3"}          # separate GPLv3 install: must only ever be imported lazily, inside a function
 LOCAL = {"app"}
+# macOS-only modules (not installed on the Linux test machine): the pyobjc distribution that provides each
+MAC_ONLY = {"Vision": "pyobjc-framework-vision", "Foundation": "pyobjc-framework-cocoa"}
 
 
 def _norm(n: str) -> str:
@@ -55,7 +57,12 @@ def test_every_third_party_import_in_app_is_declared_in_requirements():
             if mod in OPTIONAL:
                 assert not top, f"{f.name}: optional package {mod} must be imported lazily"
                 continue
-            dists = {_norm(d) for d in dist_of.get(mod, [])}
+            dists = {_norm(d) for d in dist_of.get(mod, [])} or ({_norm(MAC_ONLY[mod])} if mod in MAC_ONLY else set())
+            if mod == "Foundation" and "pyobjc-framework-vision" in runtime:
+                continue                                  # Cocoa (Foundation) comes with Vision, and with pywebview on the Mac
+            if not top and mod in MAC_ONLY and not dists & runtime:
+                missing.append(f"{f.relative_to(ROOT)} imports {mod} - its pyobjc package is not in requirements.txt")
+                continue
             if not dists & runtime:
                 missing.append(f"{f.relative_to(ROOT)} imports {mod} (distribution {sorted(dists) or '?'}) - not in requirements.txt")
     assert missing == [], "\n".join(missing)

@@ -19,6 +19,7 @@ import { commissioningPage } from './commissioning.js';
 import { activityPage } from './activity.js';
 import { screenWallPage } from './screenwall.js';
 import { screenLabPage } from './screenlab.js';
+import { signinPage } from './signin.js';
 import { dbAttentionScreen } from './recovery.js';
 import { mountNotifications } from './notifications.js';
 import { mountUpdates } from './updates.js';
@@ -28,7 +29,7 @@ import './palette.js';
 // (The Netflix test page is Apple TV specific; it stays reachable at #/netflix from Applications.)
 const NAV = [
   [dashboardPage, 'Overview', 'overview'], [fleetPage, 'Devices', 'devices'], [locationsPage, 'Locations', 'locations'], [discoveryPage, 'Discovery', 'discovery'],
-  [commissioningPage, 'Commissioning', 'commissioning'], [groupsPage, 'Groups', 'groups'], [controlPage, 'Control', 'control'], [screenWallPage, 'Screen Wall', 'screenwall'], [screenLabPage, 'Screen setup', 'pair'], [appsPage, 'Applications', 'applications'], [accountsPage, 'Accounts', 'accounts'],
+  [commissioningPage, 'Commissioning', 'commissioning'], [groupsPage, 'Groups', 'groups'], [controlPage, 'Control', 'control'], [screenWallPage, 'Screen Wall', 'screenwall'], [screenLabPage, 'Screen setup', 'pair'], [appsPage, 'Applications', 'applications'], [signinPage, 'Sign-in status', 'check'], [accountsPage, 'Accounts', 'accounts'],
   'sep', [activityPage, 'Activity', 'activity'], [diagnosticsPage, 'Diagnostics', 'diagnostics'], [settingsPage, 'Settings', 'settings'],
 ];
 const pages = NAV.filter((n) => n !== 'sep').map((n) => n[0]);

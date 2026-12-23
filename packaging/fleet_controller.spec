@@ -31,6 +31,9 @@ hiddenimports = collect_submodules("app")         # every API/service module, in
 packages = ["pyatv", "androidtvremote2", "zeroconf", "webview"]
 if WIN:
     packages += ["pythonnet", "clr_loader"]
+if not MAC:
+    # 0.28.0 screen reading: RapidOCR's ONNX models + config.yaml are data files; onnxruntime ships native DLLs
+    packages += ["rapidocr_onnxruntime", "onnxruntime"]
 for pkg in packages:
     d, b, h = collect_all(pkg)
     datas += d
@@ -42,7 +45,7 @@ if WIN:
     hiddenimports += ["clr"]
 if MAC:
     hiddenimports += ["webview.platforms.cocoa", "objc", "AppKit", "Foundation", "WebKit", "Quartz", "Security",
-                      "UniformTypeIdentifiers"]
+                      "UniformTypeIdentifiers", "Vision", "CoreML"]   # Vision: 0.28.0 screen reading
 datas += collect_data_files("certifi")
 if MAC:
     # 0.17.0: the native "QuickTime method" helper (compiled by the release workflow with swiftc)
