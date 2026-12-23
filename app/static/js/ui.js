@@ -65,6 +65,10 @@ export function toast(message, kind = 'info', ms = 3600) {
   setTimeout(() => { t.style.opacity = '0'; t.style.transition = 'opacity .25s'; setTimeout(() => t.remove(), 280); }, ms);
 }
 
+const OPEN_MODALS = new Set();
+// 0.29.3: a pop-up belongs to the page it was opened on - moving to another page closes it
+export function closeAllModals() { [...OPEN_MODALS].forEach((m) => m.close()); }
+
 export function openModal({ title, name, sub, body, footer, wide = false, onClose }) {
   const root = document.getElementById('modal-root');
   const back = h('div', { class: 'modal-back', role: 'dialog', 'aria-modal': 'true' });
@@ -83,6 +87,7 @@ export function openModal({ title, name, sub, body, footer, wide = false, onClos
     el: box, bodyEl, footEl,
     close() {
       if (closed) return; closed = true;
+      OPEN_MODALS.delete(api);
       document.removeEventListener('keydown', onKey);
       back.remove();
       if (onClose) onClose();
@@ -93,6 +98,7 @@ export function openModal({ title, name, sub, body, footer, wide = false, onClos
   back.addEventListener('mousedown', (e) => { if (e.target === back) api.close(); });
   document.addEventListener('keydown', onKey);
   root.appendChild(back);
+  OPEN_MODALS.add(api);
   return api;
 }
 

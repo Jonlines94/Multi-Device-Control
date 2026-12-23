@@ -28,3 +28,10 @@ def test_changelog_ships_inside_the_app():
     assert '"CHANGELOG.md"' in (ROOT / "packaging" / "fleet_controller.spec").read_text(encoding="utf-8")
     js = (ROOT / "app" / "static" / "js" / "whatsnew.js").read_text(encoding="utf-8")
     assert "innerHTML" not in js                                 # changelog text is shown as text only
+
+
+def test_popups_close_when_changing_page_0293():
+    js = ROOT / "app" / "static" / "js"
+    ui = (js / "ui.js").read_text(encoding="utf-8")
+    assert "export function closeAllModals" in ui and "OPEN_MODALS.add(api)" in ui and "OPEN_MODALS.delete(api)" in ui
+    assert "if (page !== current) closeAllModals();" in (js / "main.js").read_text(encoding="utf-8")

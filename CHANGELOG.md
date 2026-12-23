@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.29.3 - Pop-ups close when you change page
+
+- A pop-up window (for example choosing a TV for a wall screen) now closes when you move to another page, instead of staying on top of the new page.
+
 ## 0.29.2 - What's new
 
 - After an update, a short **What's new** window lists what changed since the version you last used. It shows once; **Got it** closes it. A brand-new install does not show it.

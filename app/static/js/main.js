@@ -1,4 +1,4 @@
-import { h, clear, tc } from './ui.js';
+import { h, clear, tc, closeAllModals } from './ui.js';
 import { icon } from './icons.js';
 import { shell } from './shell.js';
 import { state, on, loadDevices, loadStatus, loadFavourites, loadSettings, loadBranding } from './state.js';
@@ -98,6 +98,7 @@ async function route() {
     return;
   }
   const page = byId[id] || dashboardPage;
+  if (page !== current) closeAllModals();
   if (current && current.cleanup) { try { current.cleanup(); } catch (e) { console.error(e); } }
   closeDrawer();
   current = page;
