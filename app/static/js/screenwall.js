@@ -115,8 +115,15 @@ function actions() {
   const sel = h('div', { class: 'seg wall-tabs', role: 'tablist', 'aria-label': 'Walls' },
     ...W.walls.map((w) => {
       const on = !!(W.wall && w.id === W.wall.id);
-      return h('button', { type: 'button', role: 'tab', class: 'seg-btn' + (on ? ' on' : ''), 'aria-selected': String(on), 'data-wall': String(w.id),
-        title: w.group_name ? `${w.name} - group ${w.group_name}` : w.name, text: w.name, onclick: () => { if (!on) loadWall(w.id); } });
+      // 0.28.1: the selected tab has an × to delete it; right-click any tab for its options
+      const tab = h('button', { type: 'button', role: 'tab', class: 'seg-btn' + (on ? ' on' : ''), 'aria-selected': String(on), 'data-wall': String(w.id),
+        title: (w.group_name ? `${w.name} - group ${w.group_name}` : w.name) + '\nRight-click for options',
+        onclick: () => { if (!on) loadWall(w.id); },
+        oncontextmenu: async (e) => { e.preventDefault(); const at = e.currentTarget; if (!on) await loadWall(w.id); wallMenu(document.querySelector(`.wall-tabs [data-wall="${w.id}"]`) || at); } },
+        h('span', { text: w.name }),
+        on && W.walls.length > 1 ? h('span', { class: 'wall-tab-x', role: 'button', 'aria-label': `Delete ${w.name}`, title: `Delete ${w.name}`, text: '×',
+          onclick: (e) => { e.stopPropagation(); deleteWall(); } }) : null);
+      return tab;
     }),
     h('button', { type: 'button', class: 'seg-btn wall-tab-add', title: 'New wall', 'aria-label': 'New wall', text: '+', onclick: () => wallSettings(null) }));
   const menu = h('button', { class: 'btn icon', type: 'button', 'aria-label': 'Wall options', title: 'Wall options', onclick: (e) => wallMenu(e.currentTarget) }, icon('more', 15));
@@ -230,7 +237,8 @@ function nameDialog(title, initial, confirmLabel, run) {
   };
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
   const m = openModal({ title, body: [h('div', { class: 'field' }, h('label', { text: 'Wall name' }), input), err],
-    footer: [h('button', { class: 'btn quiet', type: 'button', text: 'Cancel', onclick: () => m.close() }), h('button', { class: 'btn primary', type: 'button', text: confirmLabel, onclick: go })] });
+    footer: [!creating && W.walls.length > 1 ? h('button', { class: 'btn danger wset-del', type: 'button', id: 'wall-settings-delete', text: 'Delete wall…', onclick: () => { m.close(); deleteWall(); } }) : null,
+      h('button', { class: 'btn quiet', type: 'button', text: 'Cancel', onclick: () => m.close() }), h('button', { class: 'btn primary', type: 'button', text: confirmLabel, onclick: go })] });
   setTimeout(() => { input.focus(); input.select(); }, 30);
 }
 // ------------------------------------------------------------------ wall settings (0.21.0) ----
@@ -319,7 +327,8 @@ function wallSettings(w) {
     h('div', { class: 'field' }, h('label', { for: 'wall-group', text: 'Group' }), group,
       h('div', { class: 'faint wset-help' }, 'Groups are yours to name (for example Crew ATV, Guest ATV, Owner ATV). Make and fill them under ', h('a', { href: '#/groups', text: 'Groups', onclick: () => m.close() }), '.')),
     fillRow, replaceRow, note, err],
-    footer: [h('button', { class: 'btn quiet', type: 'button', text: 'Cancel', onclick: () => m.close() }), h('button', { class: 'btn primary', type: 'button', id: 'wall-settings-save', text: creating ? 'Create wall' : 'Save', onclick: go })] });
+    footer: [!creating && W.walls.length > 1 ? h('button', { class: 'btn danger wset-del', type: 'button', id: 'wall-settings-delete', text: 'Delete wall…', onclick: () => { m.close(); deleteWall(); } }) : null,
+      h('button', { class: 'btn quiet', type: 'button', text: 'Cancel', onclick: () => m.close() }), h('button', { class: 'btn primary', type: 'button', id: 'wall-settings-save', text: creating ? 'Create wall' : 'Save', onclick: go })] });
   paint();
   setTimeout(() => { name.focus(); if (creating) name.select(); }, 30);
 }
@@ -558,7 +567,8 @@ async function signInDialog() {
     h('input', { type: 'radio', name: 'wsi', checked: i === 0, onchange: () => { pick = a.id; } }), h('span', null, h('b', { text: a.name }), a.notes ? h('span', { class: 'faint', text: a.notes }) : null))));
   const m = openModal({ title: `Sign in on ${ids.length} device${ids.length === 1 ? '' : 's'}`, body: [
     h('p', { class: 'faint', style: { marginTop: 0 }, text: 'Each device signs in with the account assigned to it under Accounts. Devices with no account, not paired, or on a platform the application does not support are skipped and listed.' }), list],
-    footer: [h('button', { class: 'btn quiet', type: 'button', text: 'Cancel', onclick: () => m.close() }),
+    footer: [!creating && W.walls.length > 1 ? h('button', { class: 'btn danger wset-del', type: 'button', id: 'wall-settings-delete', text: 'Delete wall…', onclick: () => { m.close(); deleteWall(); } }) : null,
+      h('button', { class: 'btn quiet', type: 'button', text: 'Cancel', onclick: () => m.close() }),
       h('button', { class: 'btn primary', type: 'button', text: 'Start sign-in', onclick: () => { m.close(); startSignIn(pick, ids); } })] });
 }
 

@@ -1689,3 +1689,9 @@ body.wall-mode .wtile.empty { border-color: #14171b; }
 .si-code { font-size: 18px; letter-spacing: 2px; font-weight: 700; }
 .si-code.sm { font-size: 12px; letter-spacing: 1px; margin-left: 6px; }
 .si-codes td .btn { margin-right: 4px; }
+
+/* 0.28.1: delete a wall from its tab */
+.wall-tabs .seg-btn { display: inline-flex; align-items: center; gap: 6px; }
+.wall-tab-x { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 50%; font-size: 15px; line-height: 1; opacity: .55; margin-right: -4px; }
+.wall-tab-x:hover { opacity: 1; background: rgba(239,68,68,.25); color: #ef4444; }
+.wset-del { margin-right: auto; }

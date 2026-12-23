@@ -221,3 +221,12 @@ def test_automatic_wall_starts_with_one_screen_and_grows_0_27_12(env):
 def test_walls_are_tabs_not_a_drop_down_0_27_12():
     js = (JS / "screenwall.js").read_text(encoding="utf-8")
     assert "class: 'seg wall-tabs', role: 'tablist'" in js and "class: 'wall-select'" not in js
+
+
+def test_wall_can_be_deleted_from_its_tab_and_settings_0281():
+    """0.28.1: deleting a wall is findable - × on the selected tab, right-click a tab, Delete in the settings dialog."""
+    from pathlib import Path
+    js = (Path(__file__).resolve().parent.parent / "app" / "static" / "js" / "screenwall.js").read_text(encoding="utf-8")
+    assert "wall-tab-x" in js and "W.walls.length > 1" in js
+    assert "oncontextmenu" in js and "wallMenu(" in js
+    assert "wall-settings-delete" in js

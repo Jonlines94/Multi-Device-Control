@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.28.1 - Delete a screen wall
+
+- The selected wall tab now has a small **×** to delete it (not shown when it is the only wall).
+- **Right-click** any wall tab for its options: rename, duplicate, screens and group, delete.
+- **Screens and group** (wall settings) has a **Delete wall** button.
+- Deleting still asks first; the devices on the wall are not affected.
+
 ## 0.28.0 - Sign-in status
 
 - **New page: Sign-in status.** Tick the TVs and apps to check and press **Check now**. Each TV opens each app, the controller reads the screen and decides: *Signed in*, *Signed out*, *Needs code* (with the code and the web address), *Not sure*, *Not installed?*, *Off*, *In use* or *Can't read screen*, then the TV goes back to Home. Several TVs are checked at the same time (1-8 at once, 4 by default); TVs someone is using are skipped unless you untick that.
