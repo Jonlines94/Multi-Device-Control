@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.29.1 - Getting started guide
+
+- **Getting started guide** (docs/GETTING-STARTED.md, linked at the top of the README): download, install on Windows and Mac (including the first-open security prompts), find and pair TVs, screen view for Apple TV and Google TV, Screen Wall, apps, sign-in status, and a short "if something does not work" table. Easy to send to a new user.
+- README now opens with what the app does and where to download it; the technical detail follows below.
+- **Screen setup:** when Apple's tvOS developer image is missing, the folder box is right in the Apple TV section (no need to open a TV first). It is still found by itself in Downloads or on the Desktop.
+- **Get set up:** "Pair TVs" opens Devices showing only the TVs that still need pairing. Screen view counts as set up once any TV shows its screen (some TVs cannot).
+- Settings: the Per-address wait box showed nothing at its default (1 second); fixed.
+
 ## 0.29.0 - Easier to set up
 
 - **Get set up (Overview):** a step-by-step guide - add TVs, pair them, groups, screen view, a Screen Wall, apps, sign-in check. Each step says why it matters, has one button to do it, and ticks itself when it is done. Hide it when you are finished; Settings > Getting started brings it back.

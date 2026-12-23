@@ -126,6 +126,9 @@ export const fleetPage = {
     this.rows = new Map(); this.seen = null; this.retired = []; limit = PAGE;
     Promise.allSettled([loadLocations(), loadTags(), loadViews()]).then(() => {
       if (!defaultApplied) { defaultApplied = true; const dv = state.views.find((v) => v.is_default); if (dv) applyView(dv.filters); }
+      // 0.29.0: a link can ask for one filter, e.g. #/devices?pairing=unpaired from the setup guide
+      const q = new URLSearchParams((location.hash.split('?')[1] || ''));
+      FKEYS.forEach((k) => { if (q.get(k)) filt[k] = q.get(k); });
       this.drawFilters(); this.update();
     });
     shell.setPage({ title: 'Devices', search: { placeholder: 'Search devices…', onInput: () => this.afterFilter() },

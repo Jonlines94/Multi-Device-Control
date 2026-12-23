@@ -31,8 +31,9 @@ export const settingsPage = {
     conc.value = String(s.scan_concurrency || 128);
     if (conc.value !== String(s.scan_concurrency || 128)) conc.append(h('option', { value: s.scan_concurrency, text: `${s.scan_concurrency} at a time` })), conc.value = String(s.scan_concurrency);
     const tmo = h('select', { 'aria-label': 'Per-address wait', onchange: (e) => saveSetting({ scan_timeout_ms: Number(e.target.value) }) },
-      [[400, '0.4 seconds'], [800, '0.8 seconds'], [1500, '1.5 seconds'], [3000, '3 seconds']].map(([v, t]) => h('option', { value: v, text: t })));
-    tmo.value = String(s.scan_timeout_ms || 800);
+      [[400, '0.4 seconds'], [800, '0.8 seconds'], [1000, '1 second (default)'], [1500, '1.5 seconds'], [3000, '3 seconds']].map(([v, t]) => h('option', { value: v, text: t })));
+    tmo.value = String(s.scan_timeout_ms || 1000);
+    if (tmo.value !== String(s.scan_timeout_ms || 1000)) tmo.append(h('option', { value: s.scan_timeout_ms, text: `${s.scan_timeout_ms / 1000} seconds` })), tmo.value = String(s.scan_timeout_ms);
     const idle = h('select', { 'aria-label': 'Connection idle timeout', onchange: (e) => saveSetting({ connection_idle_seconds: Number(e.target.value) }) },
       [[60, '1 minute'], [300, '5 minutes'], [600, '10 minutes'], [1800, '30 minutes'], [3600, '1 hour']].map(([v, t]) => h('option', { value: v, text: t })));
     if (s.connection_idle_seconds && !Array.from(idle.options).some((o) => o.value === String(s.connection_idle_seconds))) idle.append(h('option', { value: s.connection_idle_seconds, text: `${s.connection_idle_seconds} seconds` }));

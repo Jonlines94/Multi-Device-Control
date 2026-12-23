@@ -87,7 +87,7 @@ function renderSysbar() {
 }
 
 async function route() {
-  const id = (location.hash.replace(/^#\//, '') || 'dashboard').split('/')[0];
+  const id = (location.hash.replace(/^#\//, '') || 'dashboard').split(/[/?]/)[0];
   // first run: nothing is set up yet, so start the wizard (a person can still skip setup)
   if (state.status && state.status.setup_complete === false && !location.hash && !state.devices.length) { location.hash = '#/setup'; return; }
   if (state.dbAttention) {   // DATABASE REQUIRES ATTENTION: nothing else is usable until the operator decides

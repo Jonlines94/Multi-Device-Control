@@ -318,7 +318,15 @@ function fleetBox() {
     h('div', { class: 'hint faint', text: `${c.READY || 0} ready · ${(c.NOT_PAIRED || 0) + (c.PAIR_AGAIN || 0)} to pair · ${c.NOT_READY || 0} not ready. A paired Apple TV shows live on the Screen Wall by itself (source Auto).` }));
   if (!f.available) { box.append(h('div', { class: 'lab-status bad', text: f.reason })); return box; }
   if (!f.ddi || !f.ddi.ok) {
-    box.append(h('div', { class: 'lab-status warn', text: `Apple's tvOS developer image is not set up yet: ${(f.ddi && f.ddi.reason) || 'choose it once'}. Open any Apple TV below (Open) and choose the tvOS_DDI folder - it is needed once for all of them.` }));
+    // 0.29.0: choose the folder right here (once for every Apple TV), no need to open a TV first
+    const path = h('input', { type: 'text', placeholder: 'Folder path, for example C:\\Users\\you\\Downloads\\tvOS_DDI', autocomplete: 'off', spellcheck: 'false', style: 'flex:1;min-width:240px' });
+    const use = h('button', { class: 'btn primary small', type: 'button', text: 'Use this folder' });
+    use.onclick = () => busy(use, async () => {
+      try { const r = await api.post('/atv-bridge/ddi', { path: path.value.trim(), import_copy: true }); toast(`Developer image ${r.ddi.build} ready`, 'success'); L.fleet = await api.get('/atv-bridge/devices'); draw(); } catch (e) { toast(e.message, 'error'); }
+    });
+    box.append(h('div', { class: 'lab-status warn', text: `First, Apple's tvOS developer image (once on this computer, for every Apple TV): ${(f.ddi && f.ddi.reason) || 'not chosen yet'}.` }),
+      h('div', { class: 'row', style: 'gap:8px;margin:8px 0 4px;flex-wrap:wrap' }, path, use),
+      h('div', { class: 'hint faint', text: 'This is the tvOS_DDI folder from Xcode 27 or later on a Mac. Put it in Downloads or on the Desktop and it is found by itself - or paste its path here.' }));
   }
   const todo = f.devices.filter((d) => ['NOT_PAIRED', 'PAIR_AGAIN'].includes(d.state) && String(d.status).toLowerCase() === 'online');
   const allBtn = h('button', { class: 'btn primary', type: 'button', disabled: !todo.length || !f.ddi?.ok || !!Q.cur, text: todo.length ? `Pair all unpaired (${todo.length})` : 'Nothing to pair' });

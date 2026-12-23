@@ -14,7 +14,7 @@ export function setupGuide() {
   }
 
   async function setHidden(v) {
-    try { data = await api.put('/setup-guide/hidden', { hidden: v }); draw(); if (v) toast('Setup guide closed. Open it again from Help (?) or Settings.'); } catch (e) { toast(e.message); }
+    try { data = await api.put('/setup-guide/hidden', { hidden: v }); draw(); if (v) toast('Setup guide hidden. Settings > Getting started shows it again.'); } catch (e) { toast(e.message); }
   }
 
   function draw() {

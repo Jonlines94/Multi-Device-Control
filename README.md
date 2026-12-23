@@ -1,44 +1,34 @@
 # Streaming Device Fleet Controller
 
-A local application for finding, pairing and controlling many streaming devices - Apple TV 4K and (phase 1) Google TV / Android TV -  (a yacht, a hotel,
-a house, an office - 1 to 100+ devices) from one screen. Nothing leaves your network: no cloud, no
-telemetry, no CDN. It makes **no assumptions** about your network (VLANs, subnets, switches,
-firewalls or mDNS forwarding).
+See and control every Apple TV and Google TV from one computer - a product of Lines Dev Ltd.
 
-> **Status: 0.16.0** (Mac app; 0.15.0 desktop program window; 0.14.0 Windows installer and in-app updates; 0.13.0 application accounts and readiness; see CHANGELOG) - 0.12.1 (startup fix: httpx runtime dependency; see CHANGELOG) - 0.12.0: (not 1.0; **Screen acquisition**: network video sources feed real pictures into the 5x5 Screen Wall, plus the Screen Capture Lab; native Apple capture is an UNVERIFIED prototype and Google TV native capture is unavailable, see `docs/SCREEN_SOURCES.md` and `docs/SCREEN_CAPTURE_RESEARCH.md`; 0.11.0 added the **Screen Wall** 5x5 multiviewer, see `docs/SCREEN_WALL.md`; on top of 0.10.x discovery reliability fixes - **IMPLEMENTED, REQUIRES REAL NETWORK VALIDATION**, see `docs/DISCOVERY_PIPELINE.md`) - fleet management, commissioning and product infrastructure on top of 0.9.0: hierarchical
-> locations, tags, saved views, health and maintenance, a commissioning workflow with reports, device replacement,
-> backup packages / snapshots / restore, a sanitised support bundle, CSV import and export, an audit log, a
-> notification centre, a CTRL+K command palette and a demo mode. See `docs/FLEET_MANAGEMENT.md`.
->
-> **Honest status:** everything is IMPLEMENTED and tested against **simulated** devices (the test-only pyatv and
-> androidtvremote2 worlds, demo devices) and a real browser. **Nothing in 0.12.x has been hardware tested.** Each
-> document under `docs/` states what is implemented, simulated and not hardware tested.
->
-> Earlier phases (unchanged and still passing their tests): 0.9.0 application provisioning engine, 0.8.0 product
-> polish and saved quick actions, 0.7.0 visual system, 0.6.0 Google TV / Android TV provider, 0.5.0 groups and unified
-> discovery, 0.4.1 cross-subnet onboarding and persistent connections.
+- **Screen Wall** - watch many TVs live at once, in tabs (for example Crew, Guest, Owner).
+- **One remote for many TVs** - buttons, volume, typing, and one-click app buttons on every chosen TV.
+- **Sign-in status** - which streaming apps are signed in on which TV, with the codes for the ones that are not;
+  checked on demand or every day.
+- **Fleet tools** - groups, locations, health, commissioning reports, backups.
 
-## Install (Windows)
+Runs on Windows and Mac. Everything stays on your own computer and network: no cloud, no account, no telemetry.
 
-Download the latest `StreamingDeviceFleetController-Setup-<version>.exe` from the repository's
-[Releases](https://github.com/Jonlines94/Multi-Device-Control/releases/latest) page, run it, and start the controller from the
-Start menu. It opens in its own window like any other program, and closing the window quits it. No administrator
-rights, Python or setup scripts are needed.
+## Download
 
-**Updates are automatic.** The installed app checks for a new release shortly after it starts and every 6 hours. When
-one is available, "Update available" appears in the sidebar: one click downloads it, checks it, installs it and restarts
-the app. Devices, pairings and settings are kept. About -> Check for updates checks at once. Releasing is described in
-`PACKAGING.md`.
+**https://github.com/Jonlines94/Multi-Device-Control/releases/latest**
 
-The first install is unsigned, so Windows may show "Windows protected your PC": choose More info -> Run anyway.
+| Computer | File |
+|---|---|
+| Windows 10 / 11 | `StreamingDeviceFleetController-Setup-<version>.exe` |
+| Mac, Apple chip (M1 and later) | `StreamingDeviceFleetController-macos-arm64-<version>.dmg` |
+| Mac, Intel chip | `StreamingDeviceFleetController-macos-x86_64-<version>.dmg` |
 
-## Install (Mac)
+**New here? Follow [Getting started](docs/GETTING-STARTED.md)** - install, find and pair your TVs, screen view,
+the Screen Wall, apps and sign-in, in about 15 minutes. After that the app updates itself.
 
-Download `StreamingDeviceFleetController-macos-arm64-<version>.dmg` (Apple Silicon: M1 and later) or
-`...-macos-x86_64-<version>.dmg` (Intel Macs) from the same Releases page, open it and drag the app to Applications.
-It is not yet signed by Apple, so the first time: open it, then System Settings -> Privacy & Security -> Open Anyway.
-When macOS asks to allow **Local Network** access, choose Allow - without it no TVs can be found. Updates then
-arrive in the app, as on Windows.
+---
+
+# Technical reference (installers and developers)
+
+The rest of this page is detail for installers and developers. Day-to-day use is in
+[Getting started](docs/GETTING-STARTED.md) and in the app's own **Get set up** guide on the Overview.
 
 ## Apple TV live screen (0.18.0)
 Screen Capture Lab -> choose the Apple TV -> source **Apple TV live (tvOS 27, Screen Bridge)**:
@@ -64,26 +54,6 @@ share one socket:
 Bandwidth: a live tile or the live view is about 2-6 Mbit/s while the picture moves (almost nothing when still); a
 wall still is a 4K screenshot (9-23 MB) every 15 s per Apple TV. Needs tvOS 27+, and TCP
 49152-65535 from the controller to the Apple TVs. The helper is `tools/atv_screen_bridge` (GPL-3.0).
-
-## Using it
-
-1. **Install and open** the application (today: double-click `START APPLE TV FLEET CONTROLLER.bat`;
-   a packaged installer is planned - see `PACKAGING.md`). Your browser opens at `http://127.0.0.1:8765`.
-2. **First run wizard** (shown automatically):
-   1. WELCOME - optionally name your property.
-   2. FIND APPLE TVs - pick any method, as many times as you like:
-      - **SCAN NETWORK** - automatic discovery of Apple TVs on this computer's own network.
-      - **ADD BY IP** - one address; shows CHECKING DEVICE... then APPLE TV FOUND, or a plain-language diagnosis.
-      - **SCAN IP RANGE** - `192.168.1.1 - 192.168.1.254` or `192.168.1.0/24`; works across routed networks.
-      - **ADVANCED NETWORKS** - save ranges (a building, a floor, a cabin network) and re-scan them with one click.
-   3. FOUND DEVICES - tick the ones to manage (Ready / Needs pairing) and press ADD SELECTED.
-   4. PAIR DEVICES - press PAIR; a 4-digit code appears on the TV; type it.
-   5. ORGANISE (optional) - room, group, location, notes.
-   6. READY - "N Apple TVs configured." -> OPEN FLEET.
-3. **Control**: FLEET (cards, select by group), CONTROL (mass remote), APPLICATIONS, NETFLIX (staged test),
-   DIAGNOSTICS, SETTINGS. Mass commands report SUCCESS/FAILED per Apple TV.
-
-No PowerShell, Command Prompt, Python or networking knowledge is needed for any of this.
 
 ### When an Apple TV is not found
 

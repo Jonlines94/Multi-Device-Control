@@ -66,7 +66,7 @@ def progress(db) -> Dict[str, Any]:
         step("tvs", "Add your TVs", "Find the Apple TVs and Google TVs on your network.",
              tvs > 0, f"{tvs} TV{'s' if tvs != 1 else ''} added" if tvs else "No TVs yet", "#/setup", "Find TVs"),
         step("control", "Pair them for control", "Lets the app press buttons, open apps and change volume. Each TV shows a code once.",
-             tvs > 0 and unpaired == 0, (f"{len(paired)} of {tvs} paired" if tvs else "Add TVs first"), "#/devices", "Pair TVs"),
+             tvs > 0 and unpaired == 0, (f"{len(paired)} of {tvs} paired" if tvs else "Add TVs first"), "#/devices?pairing=unpaired", "Pair TVs"),
         step("groups", "Put them in groups", "For example Crew, Guest, Owner. Control and walls can then work on a whole group.",
              bool(groups), f"{len(groups)} group{'s' if len(groups) != 1 else ''} in use" if groups else "No groups yet", "#/groups", "Make groups",
              optional=True),
@@ -82,12 +82,15 @@ def progress(db) -> Dict[str, Any]:
              checked > 0, "Checked" if checked else "Not checked yet", "#/signin", "Check sign-in", optional=True),
     ]
     need = [s for s in steps if not s["optional"]]
+    # screen view counts towards "all set up" once any TV shows its screen (some TVs cannot, e.g. older Apple TVs);
+    # the step itself only ticks when every TV is ready
+    enough = {"screen": bool(screen)}
     try:
         hidden = db.get_settings().get(HIDE_KEY) == "true"
     except Exception:  # noqa: BLE001
         hidden = False
     return {"steps": steps, "done": sum(1 for s in steps if s["done"]), "total": len(steps),
-            "complete": all(s["done"] for s in need), "hidden": hidden,
+            "complete": all(s["done"] or enough.get(s["key"], False) for s in need), "hidden": hidden,
             "next": next((s["key"] for s in steps if not s["done"]), None)}
 
 

@@ -52,3 +52,18 @@ def test_first_screens_point_to_setup():
     assert "const TABS = [['library'" in apps          # App library is the first tab
     sw = (JS / "screenwall.js").read_text(encoding="utf-8")
     assert "wall-empty" in sw and "gridTemplateColumns = ''" in sw
+
+
+def test_pair_step_opens_unpaired_devices(env):
+    st = {s["key"]: s for s in env.client.get("/api/setup-guide").json()["steps"]}
+    assert st["control"]["go"] == "#/devices?pairing=unpaired"
+    assert "split(/[/?]/)[0]" in (JS / "main.js").read_text(encoding="utf-8")
+    assert "URLSearchParams" in (JS / "fleet.js").read_text(encoding="utf-8")
+
+
+def test_getting_started_guide_exists_and_is_linked():
+    gs = (ROOT / "docs" / "GETTING-STARTED.md").read_text(encoding="utf-8")
+    for must in ("Download", "Windows protected your PC", "Open Anyway", "Local Network", "USB debugging", "tvOS_DDI",
+                 "Screen Wall", "Sign-in status", "Support bundle"):
+        assert must in gs, must
+    assert "docs/GETTING-STARTED.md" in (ROOT / "README.md").read_text(encoding="utf-8")
