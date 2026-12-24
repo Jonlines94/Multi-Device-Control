@@ -69,6 +69,14 @@ async function tick() {
     W.wall.slot_list.forEach((s, i) => { if (s.device_id != null && hasPicture(s.device_id)) paintFrame(W.tiles[i], s.device_id, m[String(s.device_id)]); });
   } catch (e) { /* server briefly unreachable: keep the last pictures */ } finally { W.ticking = false; }
 }
+// 0.32.0: an Apple TV sends pictures only when its screen changes, so a quiet screen at "0.2 FPS" is up to date, not
+// slow. Say which it is: SCREEN STILL (nothing changing), PC BUSY (moving faster than this computer can show), or the rate.
+function appleLiveTag(m) {
+  const hw = m.decoder ? (m.gpu ? ' · GPU' : ' · CPU') : '';
+  if (m.picture === 'still') return `APPLE TV LIVE · SCREEN STILL${hw}`;
+  if (m.picture === 'busy') return `APPLE TV LIVE · ${m.fps ?? 0} FPS · PC BUSY${hw}`;
+  return `APPLE TV LIVE · ${m.fps} FPS${hw}`;
+}
 // Show the newest picture; label what it really is (source, size, rate); never invent one.
 function paintFrame(t, id, m) {
   if (!t) return;
@@ -79,7 +87,7 @@ function paintFrame(t, id, m) {
     const stale = m.age_s != null && m.age_s > (m.stale_after_s || 6);
     t.classList.toggle('has-frame', true); t.classList.toggle('stale', stale);
     if (tag) tag.textContent = stale ? 'NO SIGNAL' : m.source === 'google_adb' ? (m.live ? `GOOGLE TV LIVE · ${m.fps} FPS` : `GOOGLE TV · STILL EVERY ${m.still_every_s || 10} S`)
-      : m.source === 'apple_live' ? (m.live ? `APPLE TV LIVE · ${m.fps} FPS${m.decoder ? (m.gpu ? ' · GPU' : ' · CPU') : ''}` : `APPLE TV · STILL EVERY ${m.still_every_s || 15} S`)
+      : m.source === 'apple_live' ? (m.live ? appleLiveTag(m) : `APPLE TV · STILL EVERY ${m.still_every_s || 15} S`)
       : `${(m.source || '').replace('network_video', 'NETWORK VIDEO').replace('appletv', 'APPLE TV').toUpperCase()} · ${m.width}×${m.height} · ${m.fps} FPS`;
   } else {
     t.classList.remove('has-frame', 'stale');
@@ -190,7 +198,8 @@ function drawLoad() {
   const pct = (v) => (v == null ? '–' : `${Math.round(v)}%`);
   const verdict = d.verdict || 'IDLE';
   const tiles = (d.tiles || []).filter((t) => t.tile);
-  tiles.sort((a, b) => (a.fps ?? 99) - (b.fps ?? 99));
+  const rank = (t) => (t.picture === 'busy' ? 0 : t.picture === 'still' ? 2 : 1);
+  tiles.sort((a, b) => rank(a) - rank(b) || (a.fps ?? 99) - (b.fps ?? 99));
   L.el.append(
     h('div', { class: 'wl-head' }, h('b', { text: 'Live tiles' }), h('button', { class: 'btn icon quiet', type: 'button', 'aria-label': 'Close', onclick: () => toggleLoad() }, icon('close', 13))),
     h('div', { class: 'wl-row' }, h('span', { text: 'Most live at once' }), h('div', { class: 'wl-ctl' }, step(-1), num, step(1),
@@ -198,14 +207,17 @@ function drawLoad() {
     h('div', { class: 'wl-row' }, h('span', { text: 'Frames per second per tile' }), fps),
     h('div', { class: `wl-verdict ${VERDICT[verdict] || ''}`, text: verdict === 'IDLE' ? 'No live tiles yet' : verdict }),
     h('div', { class: 'wl-stats' },
-      stat('Live now', `${d.live_now ?? 0} / ${limit}`), stat('Target', `${d.target_fps ?? '–'} fps`),
+      stat('Live now', `${d.live_now ?? 0} / ${limit}${d.still_now ? ` · ${d.still_now} still` : ''}`), stat('Target', `${d.target_fps ?? '–'} fps`),
       stat('Average', d.average_fps != null ? `${d.average_fps} fps` : '–'), stat('Slowest', d.slowest_fps != null ? `${d.slowest_fps} fps` : '–'),
       stat('This PC CPU', `${pct(c.cpu_percent)}${c.cpus ? ` · ${c.cpus} cores` : ''}`), stat('Memory', pct(c.memory_percent)),
       stat('Helpers', `${hp.count ?? 0} · ${pct(hp.cpu_percent)} CPU · ${hp.memory_mb != null ? `${hp.memory_mb} MB` : '–'}`)),
-    tiles.length ? h('div', { class: 'wl-tiles' }, ...tiles.slice(0, 40).map((t) => h('div', { class: 'wl-tile' + (t.fps != null && t.fps < (d.target_fps || 0) * 0.8 ? ' slow' : '') },
-      h('span', { class: 'wl-name', text: t.name }), h('span', { class: 'mono wl-fps', text: t.fps != null ? `${t.fps} fps` : 'starting' }),
-      h('span', { class: 'mono faint', text: t.decode_ms != null ? `${t.decode_ms} ms` : '' }), h('span', { class: 'faint', text: t.gpu ? 'GPU' : t.decoder ? 'CPU' : '' })))) : null,
-    h('div', { class: 'wl-hint faint', text: 'Raise it a step at a time and give each step about 20 seconds. The limit for this computer is where the slowest tile drops well below the target or the CPU reaches 100%. Tiles over the limit show stills. The expanded view is always live.' }));
+    tiles.length ? h('div', { class: 'wl-tiles' }, ...tiles.slice(0, 40).map((t) => h('div', { class: 'wl-tile' + (t.picture === 'busy' ? ' slow' : '') + (t.picture === 'still' ? ' still' : ''),
+      title: `Apple TV sends ${t.tv_fps ?? '?'} fps${t.tv_size ? ` at ${t.tv_size}` : ''}; shown ${t.fps ?? '?'} fps${t.backlog_s ? `; ${t.backlog_s} s behind` : ''}${t.resets ? `; caught up ${t.resets}×` : ''}` },
+      h('span', { class: 'wl-name', text: t.name }),
+      h('span', { class: 'mono wl-fps', text: t.picture === 'still' ? 'still' : t.fps != null ? `${t.fps}${t.tv_fps != null ? ` / ${t.tv_fps}` : ''} fps` : 'starting' }),
+      h('span', { class: 'mono faint', text: t.tv_size ? t.tv_size.replace('x', '×') : (t.decode_ms != null ? `${t.decode_ms} ms` : '') }),
+      h('span', { class: 'faint', text: t.picture === 'busy' ? 'PC busy' : t.gpu ? 'GPU' : t.decoder ? 'CPU' : '' })))) : null,
+    h('div', { class: 'wl-hint faint', text: 'Shown / sent: pictures shown per second against what the Apple TV is sending. An Apple TV only sends when its screen changes, so a home screen reads "still" - that is up to date, not slow. Test with something moving on screen. PC busy means this computer cannot keep up with that tile; it catches up by itself instead of falling behind. Tiles over the limit show stills; the expanded view is always live.' }));
 }
 const stat = (k, v) => h('div', { class: 'wl-stat' }, h('span', { class: 'faint', text: k }), h('b', { text: v }));
 

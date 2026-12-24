@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import base64
 import builtins
 import io
@@ -40,7 +41,7 @@ from typing import Any, Optional
 import atvlink as L
 import fastdecode
 
-BRIDGE_VERSION = "1.3.3"
+BRIDGE_VERSION = "1.4.0"
 _out_lock = threading.Lock()
 
 
@@ -244,6 +245,47 @@ def probe_cmd(argv: list) -> int:
     return 0 if ok else 1
 
 
+def av_plan() -> str:
+    """Windows / Linux (0.32.0): 'keep' when this computer's graphics chip can keep decoded pictures and copy down
+    only the ones shown (far less work for a live wall), else 'copy' (every picture copied - the old way). Tried once
+    in a child process on the bundled 4K clip (a driver crash there cannot hurt a real stream) and remembered per
+    bridge version, PyAV version and computer."""
+    if sys.platform == "darwin":
+        return "copy"
+    import platform
+    try:
+        import av
+        avv = av.__version__
+    except Exception:  # noqa: BLE001
+        return "copy"
+    key = f"{BRIDGE_VERSION}|{avv}|{platform.platform()}|{platform.machine()}"
+    cache = L.address_book_path().with_name("atv_bridge_decoder_av.json")
+    try:
+        saved = json.loads(cache.read_text(encoding="utf-8"))
+        if saved.get("key") == key and saved.get("plan") in ("keep", "copy"):
+            return saved["plan"]
+    except (OSError, ValueError):
+        pass
+    import subprocess
+    plan = "copy"
+    try:
+        p = subprocess.run([*_self_cmd(), "probe-decoder", "av-keep"], capture_output=True, text=True, timeout=90,
+                           check=False, **NO_WINDOW)
+        logging.info("decoder probe av-keep: exit %s %s", p.returncode, (p.stdout or "")[-300:])
+        if p.returncode == 0 and "probe ok" in (p.stdout or ""):
+            r = json.loads(next(x for x in p.stdout.splitlines() if x.startswith("{")))
+            if str(r.get("decoder", "")).endswith("-keep") and int(r.get("pictures") or 0) >= 3:
+                plan = "keep"
+    except Exception as exc:  # noqa: BLE001
+        logging.warning("decoder probe av-keep failed: %r", exc)
+    logging.info("decoder plan (libav) %s", plan)
+    try:
+        cache.write_text(json.dumps({"key": key, "plan": plan}), encoding="utf-8")
+    except OSError:
+        pass
+    return plan
+
+
 def vt_plan() -> str:
     """Mac only: which VideoToolbox mode is safe here - 'scaled' (GPU decode + GPU scaling), 'full' (GPU decode,
     scaled in software) or 'none'. Each mode is tried once in a child process and the answer is remembered per
@@ -393,10 +435,12 @@ async def _stream(rsd, fps: float, width: int, stop: threading.Event, first_fram
     # our decoder: hardware where possible, scaled to `width` on the GPU / in the decoder, newest picture only
     make = fastdecode.factory(width, fps, report=lambda d: emit("decoder", **d),
                               prefer=os.environ.get("ATV_BRIDGE_DECODER", "auto"),
-                              vt_mode=await asyncio.to_thread(vt_plan) if sys.platform == "darwin" else "none")
+                              vt_mode=await asyncio.to_thread(vt_plan) if sys.platform == "darwin" else "none",
+                              av_mode=await asyncio.to_thread(av_plan) if sys.platform != "darwin" else "copy")
     server._transcoder_cls = make
     task = asyncio.create_task(server.serve())
     last_stats = time.perf_counter()
+    last_restart = 0.0
     t0 = time.perf_counter()
     last, announced = -1, False
     period = 1.0 / max(0.5, min(fps, 30.0))
@@ -417,15 +461,31 @@ async def _stream(rsd, fps: float, width: int, stop: threading.Event, first_fram
                     announced = True
                 emit("frame", jpeg=base64.b64encode(jpeg).decode(), width=jw, height=jh, live=True,
                      source_width=w, source_height=h)
-            elif time.perf_counter() - last_stats > 5 and make.made:     # what the decoder is doing
-                last_stats = time.perf_counter()
-                d = make.made[-1]
-                if hasattr(d, "stats"):
-                    emit("stats", **d.stats.snapshot())
             elif not announced and time.perf_counter() - t0 > first_frame_timeout:
                 if requested:
                     return False
                 raise Stop(f"THE LIVE PICTURE DID NOT START WITHIN {first_frame_timeout:.0f} SECONDS")
+            d = make.made[-1] if make.made else None
+            # 0.32.0: what the decoder is doing, every 2 s whatever else happens (before: only between frames, so a
+            # busy stream never reported) - with the rate the Apple TV is actually sending
+            if d is not None and hasattr(d, "stats") and time.perf_counter() - last_stats > 2:
+                last_stats = time.perf_counter()
+                snap = d.stats.snapshot()
+                with contextlib.suppress(Exception):
+                    snap["incoming_fps"] = round(d.incoming_fps(), 1)
+                    snap["backlog_s"] = round(d.backlog_s(), 2)
+                emit("stats", **snap)
+            # 0.32.0: the decoder fell too far behind and dropped its backlog: restart the stream so it begins again
+            # from a keyframe (the Apple TV ignores keyframe requests; a new stream always starts with one)
+            if d is not None and getattr(d, "needs_restart", False) and time.perf_counter() - last_restart > 8 \
+                    and hasattr(server, "_switch_video"):
+                d.needs_restart = False
+                last_restart = time.perf_counter()
+                logging.info("restarting the stream to catch up")
+                try:
+                    await server._switch_video()
+                except Exception as exc:  # noqa: BLE001 - the decoder also resumes at the next keyframe by itself
+                    logging.warning("stream restart failed: %r", exc)
             await asyncio.sleep(max(0.01, period - (time.perf_counter() - tick)))
         if task.done() and task.exception() is not None:
             if requested and not announced:

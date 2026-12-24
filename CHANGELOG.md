@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.32.0 - Live wall stays live with many screens
+
+- **Fixed: Apple TV live tiles froze as more were added.** A tile whose decoder fell behind stopped showing pictures altogether and drifted further and further behind. Measured on a deliberately slow test computer with moving 4K pictures: 4 tiles went from 0 fps (6 s behind and growing) to about 5 fps; 10 tiles from 0 fps (10 s behind) to over 3 fps each, never more than about 2 s behind.
+- Tiles now always show their newest picture on time, lighten the decoding when they fall behind (skipping frames nothing else depends on), and if still too far behind restart their stream to catch up instead of drifting.
+- **Windows:** when this computer's graphics chip can do it, decoded pictures stay on the graphics chip and only the ones shown are copied down (before: every picture, up to 60 a second per Apple TV, most never shown). Tested once on each computer with a built-in clip; if the test fails nothing changes.
+- **Honest labels:** an Apple TV only sends pictures when its screen changes, so a home screen used to read "0.2 FPS" although it was up to date. Tiles now say **SCREEN STILL**, the real rate, or **PC BUSY** (moving faster than this computer can show).
+- Screen Wall > Live tiles panel: still screens no longer count as slow (no more false "OVERLOADED"); each tile shows pictures shown / sent, the size the Apple TV really sends, and how often it had to catch up.
+
 ## 0.31.0 - Ready for an always-on PC
 
 - **Start with the computer** (Settings > Getting started): the controller opens by itself, minimised, when you log in - so the Screen Wall, the daily sign-in check and the nightly backup keep running after a restart. Windows and Mac, installed program only.

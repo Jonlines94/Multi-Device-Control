@@ -1618,6 +1618,7 @@ body.wall-mode .wtile.empty { border-color: #14171b; }
 .wl-tiles { display: flex; flex-direction: column; gap: 2px; border-top: 1px solid var(--line); padding-top: 6px; }
 .wl-tile { display: grid; grid-template-columns: 1fr 64px 52px 32px; gap: 6px; }
 .wl-tile.slow .wl-fps { color: var(--amber, #d29922); font-weight: 700; }
+.wl-tile.still .wl-fps { color: var(--faint); font-weight: 500; }
 .wl-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wl-hint { font-size: 11px; line-height: 1.4; }
 

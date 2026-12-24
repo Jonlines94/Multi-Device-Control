@@ -349,6 +349,10 @@ class AppleLiveScreenSource(FrameSource):
         self._source_size = ""
         self._decoder = ""
         self._decode = {}
+        self._decode_at = 0.0
+        self._last_reset = 0.0
+        self._tv_size = ""
+        self._target_fps = 0.0
         self._note = ""
         self._frame_times: "collections.deque[float]" = collections.deque(maxlen=200)   # measured tile fps
 
@@ -385,6 +389,7 @@ class AppleLiveScreenSource(FrameSource):
         try:
             if quality is StreamQuality.EXPANDED and not self._use_viewer:
                 self._live_count = 0
+                self._target_fps = atv_bridge.VIDEO_FPS
                 try:
                     atv_bridge.run_video(self.device, self._publish_live, self._stop, same, self._status_note,
                                          on_live=self._on_live, on_info=self._on_info)
@@ -417,6 +422,7 @@ class AppleLiveScreenSource(FrameSource):
         from app.services import atv_bridge
         w = atv_bridge.wall_settings()
         self._live_count = 0
+        self._target_fps = float(w["tile_fps"])
         try:
             # keep going while this tile is still inside the limit: lowering it steps the newest live tiles down
             atv_bridge.run_video(self.device, self._publish_live, self._stop,
@@ -440,16 +446,49 @@ class AppleLiveScreenSource(FrameSource):
     def _on_info(self, ev: Dict[str, Any]) -> None:
         if ev.get("event") == "decoder":
             self._decoder = str(ev.get("decoder") or "")
+            if ev.get("source"):
+                self._tv_size = str(ev.get("source"))      # what the Apple TV really sends (e.g. 1280x720 / 3840x2160)
         else:
-            self._decode = {k: ev.get(k) for k in ("decoded", "emitted", "errors", "decode_ms", "convert_ms",
-                                                   "backlog_max")}
+            prev = self._decode.get("resets") or 0
+            self._decode = {k: ev.get(k) for k in ("fed", "decoded", "emitted", "errors", "decode_ms", "convert_ms",
+                                                   "backlog_max", "backlog_s", "incoming_fps", "dropped", "resets",
+                                                   "light")}
+            self._decode_at = time.monotonic()
+            if (ev.get("resets") or 0) > prev:
+                self._last_reset = time.monotonic()
+
+    def tv_fps(self) -> Optional[float]:
+        """Pictures per second the Apple TV is sending right now (None when not known or stale)."""
+        if not self._live or time.monotonic() - self._decode_at > 7:
+            return None
+        v = self._decode.get("incoming_fps")
+        return float(v) if v is not None else None
+
+    def picture_state(self) -> str:
+        """'still' - the Apple TV's screen is not changing, so it sends (almost) nothing: the tile is up to date;
+        'busy' - the screen is moving but this computer cannot show it at the target rate; 'ok'; '' - not live."""
+        if not self._live:
+            return ""
+        tv = self.tv_fps()
+        shown = self.measured_fps() or 0.0
+        if tv is not None and tv < 0.5:
+            return "still"
+        target = float(self._target_fps or 0) or 6.0
+        recent_reset = time.monotonic() - self._last_reset < 30
+        if tv is not None and tv >= 1.0 and (shown < min(target, tv) * 0.6 or self._decode.get("light") or recent_reset):
+            return "busy"
+        if tv is None and shown < 0.5:
+            return "still"                                 # no figures yet: the Apple TV sends only on change
+        return "ok"
 
     def get_stream_info(self) -> Optional[Dict[str, Any]]:
         from app.services import atv_bridge
         info = super().get_stream_info() or {}
         info.update(decoder=self._decoder, gpu=atv_bridge.hardware_decoder(self._decoder), decode=self._decode)
-        info.update(live=self._live, live_url=self._live_url, note=self._note, source_size=self._source_size,
-                    fps_measured=self.measured_fps(),
+        info.update(live=self._live, live_url=self._live_url, note=self._note,
+                    source_size=self._tv_size or self._source_size, tv_size=self._tv_size,
+                    fps_measured=self.measured_fps(), tv_fps=self.tv_fps(), picture=self.picture_state(),
+                    target_fps=self._target_fps or None,
                     tile_live=self._live and self._quality is StreamQuality.TILE,
                     still_every_s=atv_bridge.SNAP_INTERVAL_S, stale_after_s=atv_bridge.SNAP_INTERVAL_S * 3)
         if self._live_url or self._live:

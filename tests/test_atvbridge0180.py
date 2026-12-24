@@ -43,7 +43,7 @@ FAKE = textwrap.dedent(f'''\
             emit(event="error", message="NO DECODER"); sys.exit(1)
         j = base64.b64encode(bytes.fromhex("{JPEG.hex()}")).decode()
         req = args[args.index("--request-size") + 1] if "--request-size" in args else ""
-        emit(event="decoder", decoder="videotoolbox-640x360", source="3840x2160", output="640x360")
+        emit(event="decoder", decoder="videotoolbox-640x360", source="1280x720" if req else "3840x2160", output="640x360")
         emit(event="live", url="", started_s=0.4, source_width=1280 if req else 3840, source_height=720 if req else 2160)
         emit(event="stats", decoder="videotoolbox-640x360", decoded=10, emitted=3, errors=0, decode_ms=2.1, convert_ms=0.4, backlog_max=0)
         for _ in range(4):

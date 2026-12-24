@@ -175,20 +175,27 @@ async def load(request: Request):
                       "tile": bool(info.get("tile_live")), "fps": info.get("fps_measured"),
                       "decode_ms": dec.get("decode_ms"), "convert_ms": dec.get("convert_ms"),
                       "backlog_max": dec.get("backlog_max"), "errors": dec.get("errors"),
-                      "decoder": info.get("decoder"), "gpu": info.get("gpu"), "state": info.get("state")})
+                      "decoder": info.get("decoder"), "gpu": info.get("gpu"), "state": info.get("state"),
+                      # 0.32.0: what the Apple TV sends vs what is shown, and why a tile is slow (if it is)
+                      "tv_fps": info.get("tv_fps"), "picture": info.get("picture"), "tv_size": info.get("tv_size"),
+                      "backlog_s": dec.get("backlog_s"), "resets": dec.get("resets"), "dropped": dec.get("dropped")})
     live = [t for t in tiles if t["tile"] and t["fps"] is not None]
-    fps = [t["fps"] for t in live]
+    moving = [t for t in live if t["picture"] != "still"]          # a still screen sends nothing: not slow
+    fps = [t["fps"] for t in moving]
     target = float(w["tile_fps"])
     verdict = "IDLE"
-    if live:
-        slow = sum(1 for f in fps if f < target * 0.8)
-        verdict = "OK" if slow == 0 else ("STRUGGLING" if slow <= len(live) // 3 else "OVERLOADED")
+    if moving:
+        slow = sum(1 for t in moving if t["picture"] == "busy")
+        verdict = "OK" if slow == 0 else ("STRUGGLING" if slow <= len(moving) // 3 else "OVERLOADED")
+    elif live:
+        verdict = "OK"
     comp = await asyncio.to_thread(ab.computer_load)
     if comp.get("cpu_percent") is not None and comp["cpu_percent"] >= 95 and verdict == "OK":
         verdict = "AT LIMIT"
     return {"wall": w, "max_allowed": ab.MAX_LIVE_TILES, "live_now": len(ab.live_tiles()), "target_fps": target,
             "average_fps": round(sum(fps) / len(fps), 1) if fps else None, "slowest_fps": min(fps) if fps else None,
-            "verdict": verdict, "tiles": sorted(tiles, key=lambda t: (not t["tile"], t["name"])), "computer": comp}
+            "verdict": verdict, "still_now": sum(1 for t in live if t["picture"] == "still"),
+            "tiles": sorted(tiles, key=lambda t: (not t["tile"], t["name"])), "computer": comp}
 
 
 @router.get("/devices")

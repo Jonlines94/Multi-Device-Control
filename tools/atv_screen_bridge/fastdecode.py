@@ -16,6 +16,7 @@ decoders keep the same surface (`feed`, `close`, `width`, `height`, `on_frame`, 
 """
 from __future__ import annotations
 
+import collections
 import contextlib
 import ctypes
 import logging
@@ -38,26 +39,56 @@ def out_size(src_w: int, src_h: int, width: int) -> tuple[int, int]:
     return width - (width % 2), max(2, h - (h % 2))
 
 
+# Catching up (0.32.0). A decoder that cannot keep up must not fall further and further behind:
+LIGHTEN_AFTER_S = 0.4     # behind by this much: skip frames nothing depends on (decoder skip_frame NONREF)
+LIGHT_UNTIL_S = 0.2       # ...until the backlog is this small again
+RESET_AFTER_S = 2.0       # behind by this much: drop the backlog and ask for a fresh start (a keyframe)
+RESET_WAIT_S = 6.0        # no restart came (no bridge): carry on from the next keyframe that arrives
+
+
+def is_keyframe_au(annexb: bytes) -> bool:
+    """True when an Annex-B access unit holds an IRAP picture (IDR / CRA / BLA): decoding can start there."""
+    i = 0
+    while True:
+        j = annexb.find(b"\x00\x00\x01", i)
+        if j < 0 or j + 3 >= len(annexb):
+            return False
+        t = (annexb[j + 3] >> 1) & 0x3F
+        if 16 <= t <= 21:
+            return True
+        i = j + 3
+
+
 class Stats:
     def __init__(self, decoder: str) -> None:
         self.decoder = decoder
+        self.fed = 0               # pictures the Apple TV sent
         self.decoded = 0
         self.emitted = 0
         self.errors = 0
         self.decode_ms = 0.0
         self.convert_ms = 0.0
         self.backlog_max = 0
+        self.backlog = 0           # pictures waiting right now
+        self.dropped = 0           # pictures skipped to catch up
+        self.resets = 0            # times the backlog was dropped and a fresh start asked for
+        self.light = False         # skipping non-reference frames right now
 
     def snapshot(self) -> Dict[str, Any]:
         d = max(1, self.decoded)
         e = max(1, self.emitted)
-        return {"decoder": self.decoder, "decoded": self.decoded, "emitted": self.emitted, "errors": self.errors,
-                "decode_ms": round(self.decode_ms / d, 2), "convert_ms": round(self.convert_ms / e, 2),
-                "backlog_max": self.backlog_max}
+        return {"decoder": self.decoder, "fed": self.fed, "decoded": self.decoded, "emitted": self.emitted,
+                "errors": self.errors, "decode_ms": round(self.decode_ms / d, 2),
+                "convert_ms": round(self.convert_ms / e, 2), "backlog_max": self.backlog_max,
+                "backlog": self.backlog, "dropped": self.dropped, "resets": self.resets, "light": self.light}
 
 
 class _Base:
-    """Worker thread, newest-picture-only hand-over, fps limit."""
+    """Worker thread, newest-picture-only hand-over, fps limit, and catching up when the computer is too slow.
+
+    0.32.0: the newest decoded picture is handed over on schedule EVEN WHILE BEHIND (before, a decoder that fell
+    behind never emptied its queue and so never handed anything over: tiles froze and the delay grew without end),
+    and the backlog is bounded: lighten the decode, then drop the backlog and ask for a fresh start."""
 
     name = "base"
 
@@ -70,6 +101,10 @@ class _Base:
         self._pending: Any = None
         self._inq: "queue.Queue[Optional[bytes]]" = queue.Queue()
         self._stop = threading.Event()
+        self._feed_times: "collections.deque[float]" = collections.deque(maxlen=120)
+        self._wait_key_since = 0.0           # >0: dropping everything until a keyframe (or a restart) comes
+        self.needs_restart = False           # read by the bridge: restart the stream for a fresh keyframe
+        self.catch_up = True                 # off for benchmarks / probes, which feed a whole clip at once
         self.stats = Stats(self.name)
         self._thread = threading.Thread(target=self._run, name=f"fast-{self.name}", daemon=True)
 
@@ -77,7 +112,28 @@ class _Base:
         self._thread.start()
 
     def feed(self, annexb: bytes) -> None:
+        now = time.perf_counter()
+        self.stats.fed += 1
+        self._feed_times.append(now)
+        if self._wait_key_since:
+            if is_keyframe_au(annexb) or now - self._wait_key_since > RESET_WAIT_S * 3:
+                self._wait_key_since = 0.0           # a fresh start: decode from here
+                self.needs_restart = False
+            else:
+                self.stats.dropped += 1
+                return
         self._inq.put(annexb)
+
+    def incoming_fps(self, window: float = 2.0) -> float:
+        now = time.perf_counter()
+        n = sum(1 for t in self._feed_times if now - t <= window)
+        return n / window
+
+    def backlog_s(self) -> float:
+        q = self._inq.qsize()
+        if not q:
+            return 0.0
+        return q / max(1.0, self.incoming_fps())
 
     def close(self) -> None:
         self._stop.set()
@@ -97,6 +153,9 @@ class _Base:
 
     def _close_decoder(self) -> None:
         pass
+
+    def _set_light(self, on: bool) -> None:          # subclass: skip non-reference frames while behind
+        self.stats.light = on
 
     def _error(self) -> None:
         self.stats.errors += 1
@@ -130,16 +189,50 @@ class _Base:
         with contextlib.suppress(Exception):
             self._on_frame(data)
 
+    def _drop_backlog(self) -> None:
+        """Hopelessly behind: throw the waiting pictures away and start again from a keyframe."""
+        n = 0
+        while True:
+            try:
+                item = self._inq.get_nowait()
+            except queue.Empty:
+                break
+            if item is None:                          # close() asked us to stop: keep that
+                self._inq.put(None)
+                break
+            n += 1
+        self.stats.dropped += n
+        self.stats.resets += 1
+        self._wait_key_since = time.perf_counter()
+        self.needs_restart = True                     # the bridge restarts the stream (it then begins with an IDR)
+        log.info("%s fell %.1f s behind: dropped %d pictures, waiting for a fresh keyframe", self.name,
+                 n / max(1.0, self.incoming_fps()), n)
+
+    def _catch_up(self) -> None:
+        if not self.catch_up:
+            return
+        behind = self.backlog_s()
+        if behind > RESET_AFTER_S:
+            self._drop_backlog()
+            self._set_light(False)
+        elif behind > LIGHTEN_AFTER_S and not self.stats.light:
+            self._set_light(True)
+        elif behind < LIGHT_UNTIL_S and self.stats.light:
+            self._set_light(False)
+
     def _run(self) -> None:
         while not self._stop.is_set():
             try:
                 item = self._inq.get(timeout=self._period / 2)
             except queue.Empty:
+                self.stats.backlog = 0
                 self._maybe_emit(force=True)        # the screen went still: show its last picture now
                 continue
             if item is None:
                 break
-            self.stats.backlog_max = max(self.stats.backlog_max, self._inq.qsize())
+            q = self._inq.qsize()
+            self.stats.backlog = q
+            self.stats.backlog_max = max(self.stats.backlog_max, q)
             t0 = time.perf_counter()
             try:
                 pictures = self._decode(item)
@@ -149,14 +242,15 @@ class _Base:
                 continue
             self.stats.decode_ms += (time.perf_counter() - t0) * 1000
             if not pictures:
-                self._error()
+                if not self.stats.light:             # skipped non-reference frames give no picture: not an error
+                    self._error()
                 continue
             self.stats.decoded += len(pictures)
             for p in pictures[:-1]:
                 self._release(p)
             self._set_pending(pictures[-1])
-            if self._inq.empty():                    # behind? keep decoding, convert only the newest
-                self._maybe_emit()
+            self._maybe_emit()                       # on schedule, behind or not (time-gated inside)
+            self._catch_up()
         if self._pending is not None:
             self._release(self._pending)
             self._pending = None
@@ -170,8 +264,15 @@ class AvTranscoder(_Base):
 
     def __init__(self, vps: bytes, sps: bytes, pps: bytes, *, on_frame: Callable[[bytes], None],
                  on_decode_error: Optional[Callable[[], None]] = None, width: int = 1280, fps: float = 15.0,
-                 hw: Optional[List[str]] = None) -> None:
+                 hw: Optional[List[str]] = None, keep_on_gpu: bool = False) -> None:
         import av
+        # 0.32.0: keep_on_gpu - decoded pictures stay on the graphics chip and only the ones handed over (a few a
+        # second) are copied down, through a small filter graph (hwdownload -> scale -> BGRA). Without it libav
+        # copies EVERY decoded 4K picture (12 MB) to system memory, up to 60 times a second per Apple TV, most of
+        # them never shown. Chosen by av_plan() in the bridge after a test run on this computer.
+        self._keep = keep_on_gpu
+        self._graph = None
+        self._graph_key = None
         from pymobiledevice3.remote.core_device.hevc_rps import parse_sps, remove_emulation_prevention
         st = parse_sps(remove_emulation_prevention(sps[2:]))
         self.src_width, self.src_height = st.pic_width_in_luma_samples, st.pic_height_in_luma_samples
@@ -183,8 +284,9 @@ class AvTranscoder(_Base):
         for kind in [k for k in order if k in available]:
             try:
                 from av.codec.hwaccel import HWAccel
-                c = av.codec.CodecContext.create("hevc", "r", hwaccel=HWAccel(device_type=kind,
-                                                                               allow_software_fallback=True))
+                acc = HWAccel(device_type=kind, allow_software_fallback=True, is_hw_owned=True) if keep_on_gpu \
+                    else HWAccel(device_type=kind, allow_software_fallback=True)
+                c = av.codec.CodecContext.create("hevc", "r", hwaccel=acc)
                 if not getattr(c, "is_hwaccel", False):      # the device could not be opened: silently software
                     log.info("hardware decoder %s: no such device on this computer", kind)
                     continue
@@ -196,10 +298,13 @@ class AvTranscoder(_Base):
             self._codec = av.codec.CodecContext.create("hevc", "r")
             with contextlib.suppress(Exception):
                 self._codec.thread_type = "SLICE"         # low-latency threading (no frame delay)
+        if self.hw_type == "software":
+            self._keep = False                          # nothing to keep on a graphics chip
         super().__init__(on_frame, on_decode_error, fps)
-        self.stats.decoder = f"libav-{self.hw_type}"
+        self.stats.decoder = f"libav-{self.hw_type}" + ("-keep" if self._keep else "")
         self._av = av
         ps = b"".join(b"\x00\x00\x00\x01" + n for n in (vps, sps, pps))
+        self._ps = ps
         with contextlib.suppress(Exception):
             list(self._codec.decode(av.Packet(ps)))
         self._start()
@@ -207,8 +312,61 @@ class AvTranscoder(_Base):
     def _decode(self, annexb: bytes) -> List[Any]:
         return list(self._codec.decode(self._av.Packet(annexb)))
 
+    def _set_light(self, on: bool) -> None:
+        super()._set_light(on)
+        with contextlib.suppress(Exception):          # older PyAV: no skip_frame - the backlog reset still bounds it
+            self._codec.skip_frame = "NONREF" if on else "DEFAULT"
+
+    def _download(self, frame: Any) -> Any:
+        """A picture still on the graphics chip -> a small BGRA picture in memory (only for pictures handed over)."""
+        fmt = getattr(frame.format, "name", "")
+        sw = getattr(getattr(frame, "sw_format", None), "name", None) or "nv12"
+        key = (fmt, sw, frame.width, frame.height)
+        if self._graph is None or self._graph_key != key:
+            g = self._av.filter.Graph()
+            src = g.add_buffer(template=frame)
+            chain = [src, g.add("hwdownload"), g.add("format", sw),
+                     g.add("scale", f"{self.width}:{self.height}:flags=fast_bilinear"), g.add("format", "bgra"),
+                     g.add("buffersink")]
+            for a, b in zip(chain, chain[1:]):
+                a.link_to(b)
+            g.configure()
+            self._graph, self._graph_key = g, key
+        self._graph.push(frame)
+        return self._graph.pull()
+
+    def _drop_keep(self) -> None:
+        """The graphics-chip download failed: rebuild the decoder the normal way (every picture copied) and ask the
+        bridge for a fresh stream - the new decoder needs a keyframe to start from."""
+        import av
+        from av.codec.hwaccel import HWAccel
+        log.warning("keeping pictures on the graphics chip failed - copying every picture instead")
+        with contextlib.suppress(Exception):
+            self._codec.close()
+        try:
+            self._codec = av.codec.CodecContext.create("hevc", "r", hwaccel=HWAccel(
+                device_type=self.hw_type, allow_software_fallback=True))
+        except Exception:  # noqa: BLE001
+            self._codec, self.hw_type = av.codec.CodecContext.create("hevc", "r"), "software"
+        with contextlib.suppress(Exception):
+            list(self._codec.decode(av.Packet(self._ps)))
+        self._keep, self._graph = False, None
+        self.stats.decoder = f"libav-{self.hw_type}"
+        self._wait_key_since = time.perf_counter()
+        self.needs_restart = True
+
     def _convert(self, frame: Any) -> bytes:
-        out = frame.reformat(width=self.width, height=self.height, format="bgra")
+        if self._keep and getattr(frame, "sw_format", None) is not None:
+            try:
+                out = self._download(frame)
+                self._keep_fail = 0
+            except Exception:
+                self._keep_fail = getattr(self, "_keep_fail", 0) + 1
+                if self._keep_fail >= 3:
+                    self._drop_keep()
+                raise
+        else:
+            out = frame.reformat(width=self.width, height=self.height, format="bgra")
         plane = out.planes[0]
         if plane.line_size == self.width * 4:
             return bytes(plane)
@@ -362,7 +520,7 @@ class VtTranscoder(_Base):
 
 # --------------------------------------------------------------------------------------------- choice
 def factory(width: int, fps: float, report: Optional[Callable[[Dict[str, Any]], None]] = None,
-            prefer: str = "auto", vt_mode: str = "scaled"):
+            prefer: str = "auto", vt_mode: str = "scaled", av_mode: str = "copy"):
     """A class-like callable for VncStreamServer._transcoder_cls: VideoToolbox on a Mac (`vt_mode` from the probe:
     scaled = decode + GPU scaling, full = decode only, none = not usable here), libav elsewhere (hardware if
     possible). On Windows / Linux pymobiledevice3's own decoder is the last resort; on a Mac it is not used (it is
@@ -384,7 +542,7 @@ def factory(width: int, fps: float, report: Optional[Callable[[Dict[str, Any]], 
                                      fps=fps, gpu_scale=vt_mode != "full")
                 else:
                     t = AvTranscoder(vps, sps, pps, on_frame=on_frame, on_decode_error=on_decode_error,
-                                     width=width, fps=fps)
+                                     width=width, fps=fps, keep_on_gpu=av_mode == "keep")
                 made.append(t)
                 if report:
                     report({"decoder": t.stats.decoder, "source": f"{t.src_width}x{t.src_height}",
@@ -469,6 +627,9 @@ def bench(clip: bytes, width: int, fps: float, kinds: List[str]) -> List[Dict[st
                 from pymobiledevice3.remote.core_device import vnc_server
                 t = vnc_server._resolve_decoder("auto")(vps, sps, pps, on_frame=got.append)
                 name = t.__class__.__module__.rsplit(".", 1)[-1] + "-fullsize"
+            elif kind == "av-keep":
+                t = AvTranscoder(vps, sps, pps, on_frame=got.append, width=width, fps=fps, keep_on_gpu=True)
+                name = t.stats.decoder
             elif kind.startswith("av"):
                 hw = None if kind == "av" else ([] if kind == "av-sw" else [kind[3:]])
                 t = AvTranscoder(vps, sps, pps, on_frame=got.append, width=width, fps=fps, hw=hw)
@@ -481,6 +642,7 @@ def bench(clip: bytes, width: int, fps: float, kinds: List[str]) -> List[Dict[st
         except Exception as exc:  # noqa: BLE001
             results.append({"decoder": kind, "error": repr(exc)[:300]})
             continue
+        t.catch_up = False              # a whole clip at once is not a live stream falling behind
         t0 = time.perf_counter()
         for au in aus:
             t.feed(au)
