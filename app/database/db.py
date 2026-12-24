@@ -76,6 +76,7 @@ DEFAULT_SETTINGS: Dict[str, str] = {
     "setup_guide_hidden": "false",   # 0.29.0: the Overview's setup guide card was closed
     "last_seen_version": "",   # 0.29.2: What's new is shown once after an update
     "theme": "system",   # 0.30.1: system | dark | light
+    "auto_backup": "{}",   # 0.31.0: automatic nightly backups (JSON)
     # --- installation branding (never hard-coded in the product) ---
     "site_name": "",
     "system_name": "",

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.31.0 - Ready for an always-on PC
+
+- **Start with the computer** (Settings > Getting started): the controller opens by itself, minimised, when you log in - so the Screen Wall, the daily sign-in check and the nightly backup keep running after a restart. Windows and Mac, installed program only.
+- **Automatic backups** (Settings > Backup & recovery): a backup every night at the time you choose, copied to a folder you choose (a NAS or file share works), old copies removed after 7-180 days. If the computer was off at backup time it backs up as soon as it is on again. Optionally includes the TV pairings, so a restore needs no re-pairing. **Back up now** makes one straight away; the last result (or failure) is shown.
+
 ## 0.30.1 - Light mode
 
 - **Settings > Appearance > Theme:** **Match system** (the default - follows your computer's light or dark mode and changes with it), **Dark** or **Light**.

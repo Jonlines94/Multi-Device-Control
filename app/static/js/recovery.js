@@ -29,8 +29,45 @@ function readAsBase64(file) {
   });
 }
 
+
+// ------------------------------------------------------------------ Automatic backups (0.31.0)
+function autoBackupPanel() {
+  const el = h('div', { class: 'panel', style: { marginBottom: '22px' } });
+  let s = null;
+  const put = async (body, ok) => { try { s = await api.put('/auto-backup', body); if (ok) toast(ok, 'ok'); draw(); } catch (e) { toast(e.message, 'error', 7000); draw(); } };
+  function draw() {
+    clear(el);
+    el.append(h('h3', { class: 'section-title', text: 'Automatic backups' }),
+      h('p', { class: 'faint', text: 'A backup every night, copied to a folder you choose - ideally the NAS or a file share, so a dead PC loses nothing. Old copies are removed after the days you set.' }));
+    if (!s) { el.append(h('div', { class: 'faint', text: 'Loading…' })); return; }
+    const on = h('input', { type: 'checkbox', checked: !!s.enabled, 'aria-label': 'Automatic backups', onchange: (e) => put({ enabled: e.target.checked }, e.target.checked ? 'Automatic backups on' : 'Automatic backups off') });
+    const t = h('input', { type: 'time', value: s.time, 'aria-label': 'Backup time', onchange: (e) => put({ time: e.target.value }, `Backups at ${e.target.value}`) });
+    const folder = h('input', { type: 'text', value: s.folder || '', placeholder: 'e.g. \\\\NAS\\Backups\\Fleet  (empty = this computer)', spellcheck: 'false', style: { flex: '1', minWidth: '260px' } });
+    const saveF = h('button', { class: 'btn small', type: 'button', text: 'Save folder', onclick: (e) => busy(e.currentTarget, () => put({ folder: folder.value.trim() }, folder.value.trim() ? 'Folder saved - test write OK' : 'Backups stay on this computer')) });
+    const keep = h('select', { 'aria-label': 'Keep for', onchange: (e) => put({ keep_days: Number(e.target.value) }, 'Saved') },
+      [7, 14, 30, 60, 90, 180].map((d) => h('option', { value: d, text: `${d} days`, selected: d === s.keep_days })));
+    const pair = h('input', { type: 'checkbox', checked: !!s.pairings, 'aria-label': 'Include TV pairings', onchange: (e) => put({ pairings: e.target.checked }, 'Saved') });
+    const now = h('button', { class: 'btn small', type: 'button', text: 'Back up now', onclick: (e) => busy(e.currentTarget, async () => {
+      try { s = await api.post('/auto-backup/run', {}); toast('Backup made', 'ok'); draw(); } catch (err) { toast(err.message, 'error', 8000); } }) });
+    const last = s.last_error
+      ? h('div', { class: 'snote warn', text: `Last backup FAILED (${String(s.last_run || '').replace('T', ' ')}): ${s.last_error}` })
+      : s.last_ok ? h('div', { class: 'faint', text: `Last backup ${String(s.last_ok).replace('T', ' ')} → ${s.last_file || ''}` })
+        : h('div', { class: 'faint', text: 'No automatic backup yet.' });
+    el.append(
+      h('div', { class: 'opt' }, h('div', { class: 'opt-label' }, 'Back up every night', h('small', { text: 'If the computer is off at that time, it backs up as soon as it is on again.' })), h('div', { class: 'row', style: { gap: '8px', alignItems: 'center' } }, on, t)),
+      h('div', { class: 'opt' }, h('div', { class: 'opt-label' }, 'Folder', h('small', { text: 'A network share works if this computer can open it. The folder is checked when you save.' })), h('div', { class: 'row', style: { gap: '8px', flex: '1', justifyContent: 'flex-end' } }, folder, saveF)),
+      h('div', { class: 'opt' }, h('div', { class: 'opt-label' }, 'Keep copies for', h('small', { text: 'Older copies in that folder are deleted; the newest is always kept.' })), keep),
+      h('div', { class: 'opt' }, h('div', { class: 'opt-label' }, 'Include TV pairings', h('small', { text: 'Lets a restore work without pairing every TV again. The file then holds the pairing keys - keep the folder private.' })), pair),
+      h('div', { class: 'opt' }, last, now));
+  }
+  draw();
+  api.get('/auto-backup').then((r) => { s = r; draw(); }).catch((e) => { clear(el); el.append(h('div', { class: 'faint', text: e.message })); });
+  return el;
+}
+
 // ------------------------------------------------------------------ Backup & recovery
 async function backupTab(root) {
+  root.append(autoBackupPanel());
   const health = h('div'), snaps = h('div'), packs = h('div'), box = h('div');
   const note = h('input', { type: 'text', maxLength: 200, placeholder: 'Optional note', 'aria-label': 'Snapshot note' });
 

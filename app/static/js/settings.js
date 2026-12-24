@@ -47,7 +47,19 @@ export const settingsPage = {
         h('div', { class: 'opt' }, h('div', { class: 'opt-label' }, 'Setup guide', h('small', { text: 'The step-by-step list on the Overview: add TVs, pair, screen view, wall, apps, sign-in.' })),
           h('button', { class: 'btn small', type: 'button', text: 'Show setup guide', onclick: () => showSetupGuide() })),
         h('div', { class: 'opt' }, h('div', { class: 'opt-label' }, 'Setup wizard', h('small', { text: 'Find and pair TVs step by step, the same as on first start.' })),
-          h('a', { class: 'btn small', href: '#/setup', text: 'Run setup wizard' }))),
+          h('a', { class: 'btn small', href: '#/setup', text: 'Run setup wizard' })),
+        (() => {   // 0.31.0: start with the computer
+          const row = h('div', { class: 'opt' });
+          const draw = (a) => {
+            const cb = h('input', { type: 'checkbox', checked: !!a.enabled, disabled: !a.supported, 'aria-label': 'Start with the computer',
+              onchange: async (e) => { try { draw(await api.put('/autostart', { enabled: e.target.checked })); toast(e.target.checked ? 'Starts with the computer (minimised)' : 'Will not start with the computer', 'ok'); } catch (err) { toast(err.message, 'error'); e.target.checked = !e.target.checked; } } });
+            row.replaceChildren(h('div', { class: 'opt-label' }, 'Start with the computer',
+              h('small', { text: a.supported ? 'Opens by itself, minimised, when you log in - so the Screen Wall, daily sign-in check and nightly backup keep running after a restart.' : `Not available here: ${a.reason.toLowerCase().replace('windows', 'Windows').replace('mac', 'Mac')}.` })), cb);
+          };
+          draw({ supported: false, enabled: false, reason: 'checking' });
+          api.get('/autostart').then(draw).catch(() => {});
+          return row;
+        })()),
       (() => {     // 0.30.1: Appearance - match the computer, or always dark / light
         const cur = s.theme || themeMode();
         const seg = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'Theme' });

@@ -105,6 +105,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--demo", action="store_true", help="simulated devices in a separate temporary data folder")
     parser.add_argument("--headless-check", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--no-browser", action="store_true", help=argparse.SUPPRESS)   # accepted for old shortcuts
+    parser.add_argument("--minimized", action="store_true", help="start with the window minimised (start with the computer)")
     args, _unknown = parser.parse_known_args(argv)
     if args.demo:
         os.environ["ATVFC_DEMO"] = "1"     # must be set before app.config is imported
@@ -219,8 +220,13 @@ def main(argv: list[str] | None = None) -> int:
         pass
 
     title = PRODUCT + (" - DEMO (simulated devices)" if config.DEMO_MODE else "")
+    try:                                                   # 0.31.0: keep "start with the computer" pointing here
+        from app.services import autostart
+        autostart.refresh()
+    except Exception:  # noqa: BLE001
+        pass
     webview.create_window(title, url, width=1440, height=900, min_size=(1100, 700),
-                          background_color="#0E1116", text_select=True)
+                          background_color="#0A111B", text_select=True, minimized=bool(getattr(args, "minimized", False)))
     storage = config.DATA_DIR / "window"
     storage.mkdir(parents=True, exist_ok=True)
     try:
