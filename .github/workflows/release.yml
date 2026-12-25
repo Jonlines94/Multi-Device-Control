@@ -293,18 +293,36 @@ jobs:
     needs: [check, windows, mac]
     if: needs.check.outputs.release == 'true'
     runs-on: ubuntu-latest
+    env:
+      RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
         with:
           path: assets
           merge-multiple: true
+      - name: Write release notes
+        run: |
+          v="${{ needs.check.outputs.version }}"
+          python3 packaging/release_notes.py "$v" > notes.md
+          ls -la assets
       - name: Publish GitHub Release (Windows + Mac together)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           v="${{ needs.check.outputs.version }}"
-          python3 packaging/release_notes.py "$v" > notes.md
-          ls -la assets
           gh release create "v$v" assets/* --title "Streaming Device Fleet Controller $v" \
             --notes-file notes.md --target "${{ github.sha }}"
+      # Also publish the installers to the public installers-only repo, so the source repo can be private while
+      # auto-update keeps working. Runs only when the RELEASES_TOKEN secret is set (a token for that repo).
+      - name: Publish installers to the public installers repo
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          RELEASES_REPO: ${{ vars.RELEASES_REPO }}
+        if: ${{ env.RELEASES_TOKEN != '' }}
+        run: |
+          v="${{ needs.check.outputs.version }}"
+          repo="${RELEASES_REPO:-Jonlines94/fleet-controller-releases}"
+          echo "publishing installers to $repo"
+          gh release create "v$v" assets/* --repo "$repo" \
+            --title "Streaming Device Fleet Controller $v" --notes-file notes.md
