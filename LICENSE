@@ -1,0 +1,27 @@
+Copyright (c) 2026 Lines Dev Ltd. All rights reserved.
+
+Streaming Device Fleet Controller and its source code are the proprietary and
+confidential property of Lines Dev Ltd.
+
+No permission is granted to any person to use, copy, modify, merge, publish,
+distribute, sublicense, sell, or create derivative works from this software or
+its source code, in whole or in part, by any means, without the prior written
+permission of Lines Dev Ltd.
+
+Possession of a copy of this software, or access to this source code, does not
+grant any such permission. The installed application is provided to authorised
+users for their own operational use only; that use does not include any right
+to the source code, nor to reproduce the product or any part of its design.
+
+This software incorporates third-party open-source components, each under its
+own licence (see the notices shipped with those components, for example the
+font licence in app/static/fonts/). Those licences apply only to their
+respective components and grant no rights over the rest of this software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
