@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.33.0 - Google TV app buttons work
+
+- **Fixed: app buttons did nothing on Google TV.** The buttons open an app by sending a link to the TV, and most app ids are package names, not links - so nothing happened. Google TVs now open apps over the same ADB link used for screen view and typing: a package name opens by the app's own launcher (TV apps and sideloaded apps both), and a deep-link id is opened directly. Apple TVs are unchanged. If a Google TV is not set up for screen view, it still tries the old link method.
+- A clear message now when an app is not installed on that Google TV, instead of a silent no-op.
+
 ## 0.32.0 - Live wall stays live with many screens
 
 - **Fixed: Apple TV live tiles froze as more were added.** A tile whose decoder fell behind stopped showing pictures altogether and drifted further and further behind. Measured on a deliberately slow test computer with moving 4K pictures: 4 tiles went from 0 fps (6 s behind and growing) to about 5 fps; 10 tiles from 0 fps (10 s behind) to over 3 fps each, never more than about 2 s behind.

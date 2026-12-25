@@ -888,8 +888,19 @@ class AndroidTVDevice(BaseStreamingDevice):
                 "waited_s": wait if exc_name is None else 0}
 
     async def launch_app(self, app_id: str) -> None:
-        """Hand the launch command to the TV. Acceptance is not proof the app opened."""
+        """Open an app on the TV. Prefer ADB when the Google TV is set up for it (screen view): the remote-protocol
+        launch opens a link, so it does nothing for a bare package name, which is what most app ids are. ADB opens a
+        package by its own launcher activity. Falls back to the remote protocol when ADB is not available."""
         self.require(Capability.APP_LAUNCH, "app launch")
+        if self.device_id is not None:
+            from app.services import google_adb
+            dev = {"id": self.device_id, "provider": "ANDROID_TV", "ip": self.ip}
+            if google_adb.can_type(dev):
+                try:
+                    await asyncio.to_thread(google_adb.launch_app, dev, app_id)
+                    return
+                except Exception as exc:  # noqa: BLE001 - fall back to the remote protocol (handles deep links)
+                    log.info("ADB app launch failed (%s); trying the remote protocol", type(exc).__name__)
         await self._call("launch_app", lambda r: r.send_launch_app_command(app_id), retry=False)
 
     async def get_current_app(self) -> Optional[Dict[str, Optional[str]]]:

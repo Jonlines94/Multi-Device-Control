@@ -1292,6 +1292,44 @@ def typing_commands(text: str) -> List[str]:
     return out
 
 
+PACKAGE_RE = re.compile(r"[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)+")   # e.g. com.netflix.ninja
+# TV apps register a LEANBACK launcher activity; sideloaded phone apps a normal one. Try the TV one first.
+LAUNCH_CATEGORIES = ("android.intent.category.LEANBACK_LAUNCHER", "android.intent.category.LAUNCHER")
+
+
+def launch_app(device: Dict[str, Any], app_id: str) -> None:
+    """Open an app on a Google TV over ADB. `app_id` is either a package name (com.netflix.ninja) or a deep link
+    (https://…, scheme://…). Raises AdbError with a plain reason if it cannot be opened.
+
+    The Android TV Remote v2 "launch" sends a link for the TV to open, so a bare package name (which is what most of
+    the app ids are) opens nothing. ADB launches a package by its own launcher activity with `monkey`, so we do not
+    need to know the activity; a deep link is opened with `am start … VIEW`."""
+    app_id = (app_id or "").strip()
+    serial = serial_for(device)
+    if "://" in app_id:
+        if len(app_id) > 400 or any(c in app_id for c in " \t\r\n\"'"):
+            raise AdbError("NOT A VALID APP LINK")
+        r = run(["-s", serial, "shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", app_id], timeout=15)
+        out = (r.stdout or "") + (r.stderr or "")
+        if "Error:" in out or "Exception" in out or "does not exist" in out:
+            raise AdbError("THE TV COULD NOT OPEN THAT APP")
+        return
+    if not PACKAGE_RE.fullmatch(app_id):
+        raise AdbError("NOT A VALID APPLICATION ID")
+    last = ""
+    for category in LAUNCH_CATEGORIES:
+        r = run(["-s", serial, "shell", "monkey", "-p", app_id, "-c", category, "1"], timeout=15)
+        out = (r.stdout or "") + (r.stderr or "")
+        if "Events injected: 1" in out:
+            return
+        last = out
+        if "No activities found" not in out and "monkey aborted" not in out and "Error:" not in out:
+            return                                    # older monkey builds print less but still launched
+    if "not found" in last.lower() or "No activities found" in last or "monkey aborted" in last:
+        raise AdbError("THAT APP IS NOT INSTALLED ON THIS GOOGLE TV")
+    raise AdbError("THE TV DID NOT OPEN THAT APP")
+
+
 def type_text(device: Dict[str, Any], text: str) -> None:
     if not adb_typeable(text):
         raise AdbError("NOT PLAIN TEXT")
