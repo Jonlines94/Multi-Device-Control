@@ -19,7 +19,9 @@ def test_new_install_shows_nothing_then_update_shows_once(env):
     env.db.set_setting("last_seen_version", "0.28.0")            # as if it was just updated from 0.28.0
     r = c.get("/api/whats-new").json()
     vs = [s["version"] for s in r["sections"]]
-    assert vs[0] == config.PROJECT_VERSION and "0.29.0" in vs and "0.28.0" not in vs
+    assert vs[0] == config.PROJECT_VERSION and "0.28.0" not in vs  # newest first; the seen version is not shown
+    assert 1 <= len(vs) <= 8                                       # at most the eight most recent sections
+    assert vs == sorted(vs, key=lambda v: [int(x) for x in v.split(".")], reverse=True)
     assert c.post("/api/whats-new/seen").json()["version"] == config.PROJECT_VERSION
     assert c.get("/api/whats-new").json()["sections"] == []
 
