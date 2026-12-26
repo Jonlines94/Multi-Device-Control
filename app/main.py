@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app import config
 from app.api import (textinput, branding, commissioning as commissioning_api, control, dataio, diagnostics, discovery, finder, fleet,
-                     fleetmgmt, groups, netflix, onboarding, appaccounts, provisioning, recovery as recovery_api, remote, screensources, screenwall, system, updates, atvbridge, applibrary, googleadb, signin as signin_api, setupguide, whatsnew, thiscomputer)
+                     fleetmgmt, groups, netflix, onboarding, appaccounts, provisioning, recovery as recovery_api, remote, screensources, screenwall, system, updates, atvbridge, applibrary, googleadb, signin as signin_api, setupguide, whatsnew, thiscomputer, ipads as ipads_api)
 from app.api.deps import ApiError
 from app.database.db import Database, now_iso
 from app.logging_setup import setup_logging
@@ -118,6 +118,11 @@ async def _background(app: FastAPI) -> None:
                 await asyncio.to_thread(_ab.tick, app.state.db)
             except Exception:  # noqa: BLE001
                 log.exception("automatic backup check failed")
+            try:                                              # 0.34.0: the nightly iPad version check
+                from app.services import ipads as _ipads
+                await asyncio.to_thread(_ipads.schedule_tick, app.state.db)
+            except Exception:  # noqa: BLE001
+                log.exception("scheduled iPad version check could not start")
         await duty("discovery", lambda: app.state.discovery.background_tick(2))
         try:
             interval = int(app.state.db.get_settings().get("refresh_interval", "30"))
@@ -267,7 +272,7 @@ def create_app(manager: Optional[AppleTVManager] = None, db: Optional[Database] 
                             status_code=422)
 
     for module in (system, branding, fleet, groups, discovery, onboarding, finder, control, remote, netflix, diagnostics, textinput, provisioning,
-                   fleetmgmt, commissioning_api, dataio, recovery_api, screenwall, screensources, appaccounts, updates, atvbridge, applibrary, googleadb, signin_api, setupguide, whatsnew, thiscomputer):
+                   fleetmgmt, commissioning_api, dataio, recovery_api, screenwall, screensources, appaccounts, updates, atvbridge, applibrary, googleadb, signin_api, setupguide, whatsnew, thiscomputer, ipads_api):
         app.include_router(module.router)
     app.include_router(screensources.lab_router)
 

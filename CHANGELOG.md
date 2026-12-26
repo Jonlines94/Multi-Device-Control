@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.34.0 - iPad version dashboard
+
+- **New: an iPads page.** See every iPad's installed iPadOS version alongside the latest Apple has released for that exact model, and get a clear **"Update available"** warning on the ones that are behind. The latest-version list comes straight from Apple's own public update feed, so it stays correct without any account or key.
+- Add an iPad by its IP address and pair with it once (the same quick trust/PIN step the Apple TV screen view uses). After that, "Check all" reads every paired iPad's version in the background, and an optional daily check keeps the warnings up to date on its own.
+- This is **version visibility only** - it never changes an iPad. Pushing an iPadOS update to a fleet needs MDM, which Apple requires for over-the-air OS updates; that is a separate project and not something this controller pretends to do.
+- Works offline: if the yacht can't reach Apple, versions still show and the page says plainly that the "latest" check may be out of date until it's back online.
+
 ## 0.33.0 - Google TV app buttons work
 
 - **Fixed: app buttons did nothing on Google TV.** The buttons open an app by sending a link to the TV, and most app ids are package names, not links - so nothing happened. Google TVs now open apps over the same ADB link used for screen view and typing: a package name opens by the app's own launcher (TV apps and sideloaded apps both), and a deep-link id is opened directly. Apple TVs are unchanged. If a Google TV is not set up for screen view, it still tries the old link method.

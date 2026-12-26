@@ -21,6 +21,7 @@ import { activityPage } from './activity.js';
 import { screenWallPage } from './screenwall.js';
 import { screenLabPage } from './screenlab.js';
 import { signinPage } from './signin.js';
+import { ipadsPage } from './ipads.js';
 import { maybeShowWhatsNew } from './whatsnew.js';
 import { dbAttentionScreen } from './recovery.js';
 import { mountNotifications } from './notifications.js';
@@ -33,6 +34,7 @@ const NAV = [   // 0.29.0: grouped by what people come to do
   [dashboardPage, 'Overview', 'overview'],
   { head: 'Watch & control' }, [screenWallPage, 'Screen Wall', 'screenwall'], [controlPage, 'Control', 'control'], [signinPage, 'Sign-in status', 'check'],
   { head: 'TVs' }, [fleetPage, 'Devices', 'devices'], [groupsPage, 'Groups', 'groups'], [locationsPage, 'Locations', 'locations'],
+  { head: 'iPads' }, [ipadsPage, 'iPad versions', 'ipads'],
   { head: 'Set up' }, [discoveryPage, 'Find TVs', 'discovery'], [screenLabPage, 'Screen setup', 'pair'], [commissioningPage, 'Commissioning', 'commissioning'],
   { head: 'Apps' }, [appsPage, 'Applications', 'applications'],
   'sep', [activityPage, 'Activity', 'activity'], [diagnosticsPage, 'Diagnostics', 'diagnostics'], [settingsPage, 'Settings', 'settings'],

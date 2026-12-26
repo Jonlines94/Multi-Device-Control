@@ -375,6 +375,45 @@ def _args(device: Dict[str, Any]) -> List[str]:
             "--ddi", str(current_ddi().get("restore") or current_ddi().get("path") or "")]
 
 
+def read_info(host: str, record: str, timeout: float = 45.0) -> Dict[str, Any]:
+    """Read an Apple device's OS version, model and name through the bridge `info` command.
+
+    Needs only a pairing - no developer image - so it works for an iPad as well as an Apple TV.
+    Returns {"ok": True, "version", "model", "name"} or {"ok": False, "error": <operator message>}."""
+    ok, why = available()
+    if not ok:
+        return {"ok": False, "error": why}
+    if not host:
+        return {"ok": False, "error": "THIS DEVICE HAS NO IP ADDRESS ON RECORD"}
+    if not record:
+        return {"ok": False, "error": "THIS DEVICE IS NOT PAIRED YET - PAIR IT FIRST"}
+    safe = re.sub(r"[^A-Za-z0-9._-]", "_", str(host)) or "host"
+    proc = _spawn(["info", "--host", str(host), "--record", str(record)], f"bridge-info-{safe}.log")
+    q: "queue.Queue[Optional[Dict[str, Any]]]" = queue.Queue()
+    _reader(proc, q)
+    out: Dict[str, Any] = {"ok": False, "error": "THE SCREEN HELPER STOPPED BEFORE IT ANSWERED"}
+    deadline = time.time() + timeout
+    try:
+        while time.time() < deadline:
+            try:
+                ev = q.get(timeout=0.25)
+            except queue.Empty:
+                continue
+            if ev is None:
+                break
+            kind = ev.get("event")
+            if kind == "connected":
+                out = {"ok": True, "version": str(ev.get("tvos") or ""),
+                       "model": str(ev.get("model") or ""), "name": str(ev.get("name") or "")}
+                break
+            if kind == "error":
+                out = {"ok": False, "error": str(ev.get("message") or "THE SCREEN HELPER FAILED")}
+                break
+    finally:
+        _end(proc)
+    return out
+
+
 def run_snap(device: Dict[str, Any], publish: Callable[[bytes], None], stop: threading.Event,
              keep_going: Callable[[], bool], interval: float = SNAP_INTERVAL_S, width: int = SNAP_WIDTH,
              on_status: Optional[Callable[[str], None]] = None) -> None:

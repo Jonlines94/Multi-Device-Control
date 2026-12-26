@@ -119,7 +119,7 @@ def test_libav_keep_mode_and_fallback_wiring():
     assert 'self._codec.skip_frame = "NONREF" if on else "DEFAULT"' in src
     br = (ROOT / "tools" / "atv_screen_bridge" / "bridge.py").read_text(encoding="utf-8")
     assert "def av_plan" in br and '"probe-decoder", "av-keep"' in br and "_switch_video" in br
-    assert 'snap["incoming_fps"]' in br and 'BRIDGE_VERSION = "1.4.0"' in br
+    assert 'snap["incoming_fps"]' in br and 'BRIDGE_VERSION = "1.5.0"' in br
 
 
 # ------------------------------------------------------------------ the app: still / busy / ok

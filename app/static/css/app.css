@@ -1921,3 +1921,11 @@ b, strong, h1, h2, h3, h4 { font-weight: 700; }
 :root.light .seg-btn.on { color: var(--text); }
 :root.light .nav a.active { color: #fff; }
 :root.light .si-matrix thead th { background: var(--surface); }
+
+/* iPad version dashboard (0.34.0) */
+.ipad-summary { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 4px 0 14px; }
+.ipad-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+.pair-state { display: flex; align-items: center; gap: 9px; font-size: 13px; color: var(--dim); min-height: 22px; }
+.empty-note { border: 1px dashed var(--line-2); border-radius: var(--r); padding: 26px 20px; text-align: center; }
+.empty-note p { margin: 0 0 4px; }
+.empty-note p:last-child { margin: 0; }

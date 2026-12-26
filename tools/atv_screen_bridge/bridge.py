@@ -41,7 +41,7 @@ from typing import Any, Optional
 import atvlink as L
 import fastdecode
 
-BRIDGE_VERSION = "1.4.0"
+BRIDGE_VERSION = "1.5.0"
 _out_lock = threading.Lock()
 
 
@@ -183,6 +183,17 @@ async def close_tunnel(tunnel) -> None:
         await asyncio.wait_for(tunnel.aclose(), timeout=5)
     except BaseException:  # noqa: BLE001
         pass
+
+
+# ------------------------------------------------------------------------------------------------ info
+async def info(host: str, record: str) -> None:
+    """Connect just long enough to read the device's OS version, model and name, then leave.
+
+    `connect` already emits the `connected` event carrying those fields. No developer image is
+    needed - the values come from the tunnel's peer info, so this works on any paired Apple device
+    (Apple TV or iPad) without Developer Mode or a mounted DDI."""
+    tunnel, _rsd = await connect(host, record)
+    await close_tunnel(tunnel)
 
 
 # ------------------------------------------------------------------------------------------------ snap
@@ -661,7 +672,7 @@ def main(argv: Optional[list] = None) -> int:
         print(BRIDGE_VERSION)
         return 0
     p = argparse.ArgumentParser(prog="atv-screen-bridge")
-    p.add_argument("command", choices=["pair", "snap", "video", "live"])
+    p.add_argument("command", choices=["pair", "snap", "video", "live", "info"])
     p.add_argument("--host", required=True)
     p.add_argument("--record", default="")
     p.add_argument("--ddi", default="")
@@ -681,6 +692,8 @@ def main(argv: Optional[list] = None) -> int:
     try:
         if a.command == "pair":
             asyncio.run(pair(a.host))
+        elif a.command == "info":
+            asyncio.run(info(a.host, a.record))
         elif a.command == "snap":
             asyncio.run(snap(a.host, a.record, a.ddi, max(2.0, a.interval), a.width, stop))
         elif a.command == "video":

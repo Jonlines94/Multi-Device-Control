@@ -23,12 +23,14 @@ ACTIONS: Dict[str, str] = {
     "remote.control": "OPERATOR", "app.launch": "OPERATOR", "fleet_action.run": "OPERATOR",
     "screenwall.view": "OPERATOR", "screenwall.control": "OPERATOR",
     "apps.view": "OPERATOR", "device.view": "OPERATOR", "search": "OPERATOR", "notifications.manage": "OPERATOR",
+    "ipads.view": "OPERATOR",
     # engineer
     "discovery.run": "ENGINEER", "pairing.run": "ENGINEER", "commissioning.run": "ENGINEER",
     "diagnostics.run": "ENGINEER", "maintenance.set": "ENGINEER", "device.edit": "ENGINEER",
     "location.manage": "ENGINEER", "tag.manage": "ENGINEER", "group.manage": "ENGINEER",
     "view.manage": "ENGINEER", "bulk.edit": "ENGINEER", "snapshot.create": "ENGINEER",
     "apps.signin": "ENGINEER", "apps.library": "ENGINEER", "supportbundle.create": "ENGINEER", "export.csv": "ENGINEER", "screenwall.edit": "ENGINEER",
+    "ipads.manage": "ENGINEER",
     # administrator
     "network.manage": "ADMINISTRATOR", "credentials.manage": "ADMINISTRATOR", "provisioning.configure": "ADMINISTRATOR",
     "backup.create": "ADMINISTRATOR", "backup.restore": "ADMINISTRATOR", "snapshot.restore": "ADMINISTRATOR",
