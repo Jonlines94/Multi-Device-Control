@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.35.0 - Rename tiles on the screen wall
+
+- **Name a tile whatever you like** - handy when you've set a channel on a device. In Edit mode each tile now has a **Name tile…** button; type a name (e.g. "Sky Sports", "BBC One") and the tile shows it instead of the device name. The device's real name stays underneath in small text and in the tooltip, so you always know which unit it is.
+- The custom name belongs to that tile on that wall only - it never renames the device anywhere else, and it travels with the device if you move or swap the tile.
+- Clear it any time with **Use device name**, and the tile goes back to showing the device's own name.
+
 ## 0.34.0 - iPad version dashboard
 
 - **New: an iPads page.** See every iPad's installed iPadOS version alongside the latest Apple has released for that exact model, and get a clear **"Update available"** warning on the ones that are behind. The latest-version list comes straight from Apple's own public update feed, so it stays correct without any account or key.

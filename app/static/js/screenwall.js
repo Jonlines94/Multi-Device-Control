@@ -447,11 +447,13 @@ function populated(t, s, d) {
   const st = tileStatus(d);
   t.classList.add('has', `st-${st.toLowerCase()}`);
   const app = appText(d);
-  t.dataset.sig = sig(d);
+  const label = slotLabel(s);
+  const name = label || d.room_name;            // a custom tile name (e.g. the channel) wins over the device name
+  t.dataset.sig = sig(d, s);
   t.append(
-    h('div', { class: 'wscreen' }, h('img', { class: 'wframe', alt: `Screen of ${d.room_name}`, draggable: false }), h('div', { class: 'wsrc' }), h('div', { class: 'wnp' },
-      h('div', { class: 'wnp-name', text: d.room_name }),
-      h('div', { class: 'wnp-plat', text: d.platform }),
+    h('div', { class: 'wscreen' }, h('img', { class: 'wframe', alt: `Screen of ${name}`, draggable: false }), h('div', { class: 'wsrc' }), h('div', { class: 'wnp' },
+      h('div', { class: 'wnp-name', text: name, title: label ? `${label} — ${d.room_name}` : d.room_name }),
+      label ? h('div', { class: 'wnp-sub', text: d.room_name }) : h('div', { class: 'wnp-plat', text: d.platform }),
       statusDot(st),
       app ? h('div', { class: 'wnp-app', text: app }) : null,
       h('div', { class: 'wnp-msg', text: hasPicture(d.id) ? 'WAITING FOR SOURCE' : 'SCREEN PREVIEW NOT AVAILABLE' }),
@@ -459,7 +461,7 @@ function populated(t, s, d) {
       !hasPicture(d.id) && !W.mode && !W.edit ? h('a', { class: 'wnp-setup', href: '#/screenlab',
         onclick: (e) => e.stopPropagation(), text: 'Pair for screen view' }) : null)),
     h('div', { class: 'wstrip' },
-      h('div', { class: 'ws1' }, h('span', { class: `dot ${STATUS_COLOR[st]}` }), h('span', { class: 'ws-name', text: d.room_name, title: d.room_name }), h('span', { class: 'ws-plat', text: d.platform })),
+      h('div', { class: 'ws1' }, h('span', { class: `dot ${STATUS_COLOR[st]}` }), h('span', { class: 'ws-name', text: name, title: label ? `${label} — ${d.room_name}` : d.room_name }), h('span', { class: 'ws-plat', text: d.platform })),
       h('div', { class: 'ws2' }, h('span', { class: 'ws-loc', text: d.location_path || '', title: d.location_path || '' }), app ? h('span', { class: 'ws-app', text: app, title: app }) : null)));
   if (hasPicture(d.id) && W.meta[String(d.id)]) { delete W.seqs[d.id]; paintFrame(t, d.id, W.meta[String(d.id)]); }
   if (W.edit) editBar(t, s, true);
@@ -478,11 +480,12 @@ function populated(t, s, d) {
     t.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openExpanded(d.id); } });
   }
 }
-const sig = (d) => [d.room_name, d.platform, d.location_path, tileStatus(d), appText(d), W.ctrl, W.picked.has(d.id), inGroup(d.id)].join('|');
+const slotLabel = (s) => (s && s.display_options && s.display_options.label) || '';
+const sig = (d, s) => [d.room_name, d.platform, d.location_path, tileStatus(d), appText(d), W.ctrl, W.picked.has(d.id), inGroup(d.id), slotLabel(s)].join('|');
 // A group wall never shows or controls a device that is not in its group (it was taken out of the group, say).
 function outOfGroupTile(t, s, d) {
   t.classList.add('removed', 'not-in-group');
-  t.dataset.sig = sig(d);
+  t.dataset.sig = sig(d, s);
   t.append(h('div', { class: 'wscreen' }, h('div', { class: 'wnp' },
     h('div', { class: 'wnp-name', text: d.room_name }),
     h('div', { class: 'wnp-msg bad', text: `NOT IN ${String(W.wall.group_name || 'THIS GROUP').toUpperCase()}` }),
@@ -515,7 +518,7 @@ function refreshPicks() {
   W.wall && W.wall.slot_list.forEach((s, i) => {
     const t = W.tiles[i]; if (!t || s.device_id == null) return;
     const d = deviceById(s.device_id); if (!d) return;
-    if (t.dataset.sig !== sig(d)) { const n = buildTile(s); t.replaceWith(n); W.tiles[i] = n; }
+    if (t.dataset.sig !== sig(d, s)) { const n = buildTile(s); t.replaceWith(n); W.tiles[i] = n; }
   });
   drawPanel();
 }
@@ -605,10 +608,37 @@ function removedTile(t, s, name) {
 }
 function editBar(t, s, hasDevice) {
   t.append(h('div', { class: 'wedit' },
+    hasDevice ? h('button', { class: 'btn small', type: 'button', text: slotLabel(s) ? 'RENAME…' : 'NAME TILE…', onclick: () => renameTile(s) }) : null,
     h('button', { class: 'btn small', type: 'button', text: 'CHANGE DEVICE', onclick: () => selectFor(s.position) }),
     h('button', { class: 'btn small danger', type: 'button', text: 'CLEAR SLOT', onclick: () => clearSlot(s.position) }),
     h('button', { class: 'btn small quiet', type: 'button', text: 'MOVE TO SLOT…', onclick: () => pickSlot(s.position, 'move') }),
     h('button', { class: 'btn small quiet', type: 'button', text: 'SWAP WITH…', onclick: () => pickSlot(s.position, 'swap') })));
+}
+
+// Rename a tile on the wall (e.g. the channel showing) without renaming the device everywhere.
+function renameTile(s) {
+  const d = deviceFor(s);
+  const devName = d ? d.room_name : (s.removed_name || 'this device');
+  const current = slotLabel(s);
+  const input = h('input', { type: 'text', maxLength: 40, value: current, placeholder: devName,
+    'aria-label': 'Tile name', autocomplete: 'off', spellcheck: false });
+  const err = h('div', { class: 'wall-err' });
+  const save = async (value) => {
+    err.textContent = '';
+    try { const r = await api.patch(`/screen-walls/${W.wall.id}/slots/${s.position}`, { label: value }); m.close(); setWall(r.wall); }
+    catch (e) { err.textContent = e.message; }
+  };
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(input.value); });
+  const foot = [
+    current ? h('button', { class: 'btn quiet', type: 'button', text: 'Use device name', onclick: () => save('') }) : null,
+    h('button', { class: 'btn quiet', type: 'button', text: 'Cancel', onclick: () => m.close() }),
+    h('button', { class: 'btn primary', type: 'button', text: 'Save', onclick: () => save(input.value) }),
+  ];
+  const m = openModal({ title: 'Name this tile',
+    body: [h('p', { class: 'muted', style: 'margin:0 0 10px', text: `A custom name for this tile on the wall — handy when you’ve set a channel. The device itself stays “${devName}”.` }),
+      h('div', { class: 'field' }, h('label', { text: 'Tile name' }), input), err],
+    footer: foot });
+  setTimeout(() => { input.focus(); input.select(); }, 30);
 }
 function dnd(t, s) {
   t.draggable = true;
@@ -657,7 +687,7 @@ function onDevices() {
     const d = deviceFor(s);
     const had = t.classList.contains('has');
     if (!!d !== had) { const n = buildTile(s); t.replaceWith(n); W.tiles[i] = n; return; }   // appeared / disappeared
-    if (d && t.dataset.sig !== sig(d)) { const n = buildTile(s); t.replaceWith(n); W.tiles[i] = n; }
+    if (d && t.dataset.sig !== sig(d, s)) { const n = buildTile(s); t.replaceWith(n); W.tiles[i] = n; }
   });
 }
 

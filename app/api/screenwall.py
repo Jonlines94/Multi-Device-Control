@@ -60,6 +60,14 @@ class AssignBody(BaseModel):
     display_options: Optional[Dict[str, Any]] = None
 
 
+class SlotOptionsBody(BaseModel):
+    """Rename a tile (its channel, say) or toggle what it shows, without moving the device.
+    Send only what changes; a blank label clears the custom name."""
+    label: Optional[str] = None
+    show_location: Optional[bool] = None
+    show_app: Optional[bool] = None
+
+
 class MoveBody(BaseModel):
     to_position: int
 
@@ -189,6 +197,13 @@ async def delete_wall(wall_id: int, request: Request, confirm: bool = False):
 async def assign_slot(wall_id: int, position: int, body: AssignBody, request: Request):
     _need("screenwall.edit")
     return {"wall": db_of(request).walls.assign(wall_id, position, body.device_id, body.display_options)}
+
+
+@router.patch("/{wall_id}/slots/{position}")
+async def set_slot_options(wall_id: int, position: int, body: SlotOptionsBody, request: Request):
+    _need("screenwall.edit")
+    return {"wall": db_of(request).walls.set_slot_options(
+        wall_id, position, body.model_dump(exclude_unset=True))}
 
 
 @router.delete("/{wall_id}/slots/{position}")

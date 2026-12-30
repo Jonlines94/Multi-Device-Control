@@ -58,6 +58,7 @@ def layout(size: int) -> tuple:
             best = (score, cols, rows)
     return best[1], best[2]
 MAX_WALL_NAME = 40
+MAX_SLOT_LABEL = 40
 MAX_OPTIONS_BYTES = 2000
 DISPLAY_OPTION_KEYS = ("label", "show_location", "show_app")   # the only display options accepted today
 
@@ -87,6 +88,14 @@ def _options(value: Any) -> Dict[str, Any]:
     if not isinstance(value, dict):
         raise StoreError("BAD_REQUEST", "DISPLAY OPTIONS MUST BE AN OBJECT", 422)
     clean = {k: value[k] for k in DISPLAY_OPTION_KEYS if k in value}
+    if "label" in clean:                       # a custom tile name (e.g. the channel showing); blank removes it
+        name = " ".join(str(clean["label"] or "").split())
+        if len(name) > MAX_SLOT_LABEL:
+            raise StoreError("BAD_REQUEST", f"A TILE NAME IS LIMITED TO {MAX_SLOT_LABEL} CHARACTERS", 422)
+        if name:
+            clean["label"] = name
+        else:
+            del clean["label"]
     if len(json.dumps(clean)) > MAX_OPTIONS_BYTES:
         raise StoreError("BAD_REQUEST", "DISPLAY OPTIONS ARE TOO LARGE", 422)
     return clean
@@ -377,6 +386,38 @@ class WallStore:
         self.db.fleet.audit("screenwall_device_assigned", device_id=device_id, device_name=dev["room_name"],
                             detail={"wall_id": wall_id, "position": pos,
                                     "previous_device_id": before["device_id"] if before else None})
+        return self.get_wall(wall_id)
+
+    def set_slot_options(self, wall_id: int, position: Any, display_options: Any) -> Dict[str, Any]:
+        """Change a slot's display options (its tile name / label and toggles) WITHOUT moving the device.
+
+        Merges over what's there, so sending just {"label": "Sky Sports"} keeps the other toggles; a blank
+        label removes it and the tile falls back to the device's own name. The slot must hold a device."""
+        pos = check_position(position)
+        raw = display_options if isinstance(display_options, dict) else {}
+        provided = _options(raw)
+        with self.db._conn() as c:
+            w = self._require(c, wall_id)
+            self._visible(w, pos)
+            row = c.execute("SELECT device_id, removed_name, display_options FROM screen_wall_slots "
+                            "WHERE wall_id=? AND position=?", (wall_id, pos)).fetchone()
+            if row is None:
+                raise StoreError("NOT_FOUND", "SLOT NOT FOUND", 404)
+            if row["device_id"] is None and not row["removed_name"]:
+                raise StoreError("BAD_REQUEST", "THIS SLOT IS EMPTY - PUT A DEVICE ON IT FIRST", 422)
+            try:
+                opts = json.loads(row["display_options"] or "{}")
+            except ValueError:
+                opts = {}
+            if "label" in raw and "label" not in provided:
+                opts.pop("label", None)                 # a blank label was sent: remove the custom name
+            opts.update(provided)
+            opts = _options(opts)
+            c.execute("UPDATE screen_wall_slots SET display_options=?, updated_at=? WHERE wall_id=? AND position=?",
+                      (json.dumps(opts), now_iso(), wall_id, pos))
+            self._touch(c, wall_id)
+        self.db.fleet.audit("screenwall_slot_labelled", device_id=row["device_id"],
+                            detail={"wall_id": wall_id, "position": pos, "label": opts.get("label", "")})
         return self.get_wall(wall_id)
 
     def clear(self, wall_id: int, position: Any) -> Dict[str, Any]:
